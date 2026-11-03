@@ -14,16 +14,132 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      bookings: {
+        Row: {
+          created_at: string
+          depart_date: string | null
+          destination: string
+          id: string
+          kind: string
+          origin: string
+          phone: string
+          return_date: string | null
+          staff_notes: string | null
+          status: string
+          traveler_name: string
+        }
+        Insert: {
+          created_at?: string
+          depart_date?: string | null
+          destination: string
+          id?: string
+          kind: string
+          origin: string
+          phone: string
+          return_date?: string | null
+          staff_notes?: string | null
+          status?: string
+          traveler_name: string
+        }
+        Update: {
+          created_at?: string
+          depart_date?: string | null
+          destination?: string
+          id?: string
+          kind?: string
+          origin?: string
+          phone?: string
+          return_date?: string | null
+          staff_notes?: string | null
+          status?: string
+          traveler_name?: string
+        }
+        Relationships: []
+      }
+      inquiries: {
+        Row: {
+          contact: string
+          created_at: string
+          id: string
+          message: string
+          name: string
+          staff_notes: string | null
+          status: string
+        }
+        Insert: {
+          contact: string
+          created_at?: string
+          id?: string
+          message: string
+          name: string
+          staff_notes?: string | null
+          status?: string
+        }
+        Update: {
+          contact?: string
+          created_at?: string
+          id?: string
+          message?: string
+          name?: string
+          staff_notes?: string | null
+          status?: string
+        }
+        Relationships: []
+      }
+      profiles: {
+        Row: {
+          created_at: string
+          full_name: string | null
+          id: string
+          job_title: string | null
+        }
+        Insert: {
+          created_at?: string
+          full_name?: string | null
+          id: string
+          job_title?: string | null
+        }
+        Update: {
+          created_at?: string
+          full_name?: string | null
+          id?: string
+          job_title?: string | null
+        }
+        Relationships: []
+      }
+      user_roles: {
+        Row: {
+          id: string
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        Insert: {
+          id?: string
+          role: Database["public"]["Enums"]["app_role"]
+          user_id: string
+        }
+        Update: {
+          id?: string
+          role?: Database["public"]["Enums"]["app_role"]
+          user_id?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      has_role: {
+        Args: {
+          _role: Database["public"]["Enums"]["app_role"]
+          _user_id: string
+        }
+        Returns: boolean
+      }
     }
     Enums: {
-      [_ in never]: never
+      app_role: "admin" | "staff"
     }
     CompositeTypes: {
       [_ in never]: never
@@ -150,6 +266,8 @@ export type CompositeTypes<
 
 export const Constants = {
   public: {
-    Enums: {},
+    Enums: {
+      app_role: ["admin", "staff"],
+    },
   },
 } as const
