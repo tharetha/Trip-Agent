@@ -8,3 +8,4 @@
 > Commits you push to the connected branch sync back to Lovable and show up in
 > the editor, so keep the branch in a working state.
 <!-- LOVABLE:END -->
+- Staff dashboard reads/updates bookings and inquiries with the browser client; RLS (has_role admin) is the security boundary, and the first account created becomes admin via the signup trigger.

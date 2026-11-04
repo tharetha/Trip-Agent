@@ -13,7 +13,7 @@ export function SiteHeader() {
     <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
         <Link to="/" className="font-display text-2xl font-semibold text-primary">
-          Ulendo<span className="text-accent">.</span>
+          Trip Agent<span className="text-accent">.</span>
         </Link>
         <nav className="hidden gap-6 text-sm font-semibold md:flex">
           {nav.map((n) => (
@@ -44,7 +44,7 @@ export function SiteFooter() {
     <footer className="mt-20 bg-primary text-primary-foreground">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 md:grid-cols-4">
         <div className="md:col-span-2">
-          <p className="font-display text-2xl">Ulendo<span className="text-accent">.</span></p>
+          <p className="font-display text-2xl">Trip Agent<span className="text-accent">.</span></p>
           <p className="mt-2 max-w-sm text-sm opacity-80">Zambia's home for flights, hotels and holidays. Pay in Kwacha via Mobile Money or card.</p>
         </div>
         <div className="text-sm opacity-90">
@@ -52,15 +52,16 @@ export function SiteFooter() {
           <p><Link to="/">Flights & Hotels</Link></p>
           <p><Link to="/holidays">Holiday packages</Link></p>
           <p><Link to="/contact">Contact</Link></p>
+          <p><Link to="/admin">Staff login</Link></p>
         </div>
         <div className="text-sm opacity-90">
           <p className="mb-2 font-bold">Reach us</p>
           <p>Cairo Road, Lusaka</p>
           <p>+260 97 000 0000</p>
-          <p>hello@ulendo.travel</p>
+          <p>hello@tripagent.travel</p>
         </div>
       </div>
-      <p className="border-t border-primary-foreground/20 py-4 text-center text-xs opacity-70">© 2026 Ulendo Travel. All rights reserved.</p>
+      <p className="border-t border-primary-foreground/20 py-4 text-center text-xs opacity-70">© 2026 Trip Agent. All rights reserved.</p>
     </footer>
   );
 }

@@ -7,9 +7,9 @@ import falls from "@/assets/hero-falls.jpg";
 export const Route = createFileRoute("/holidays")({
   head: () => ({
     meta: [
-      { title: "Holiday Packages from Zambia — Ulendo" },
+      { title: "Holiday Packages from Zambia — Trip Agent" },
       { name: "description", content: "Safaris, Victoria Falls, Lake Kariba and beach holidays from Lusaka, all-inclusive and priced in Kwacha." },
-      { property: "og:title", content: "Holiday Packages — Ulendo" },
+      { property: "og:title", content: "Holiday Packages — Trip Agent" },
       { property: "og:description", content: "Local and regional holidays for Zambian travellers." },
     ],
   }),

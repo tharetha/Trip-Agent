@@ -1,12 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/contact")({
   head: () => ({
     meta: [
-      { title: "Contact Ulendo Travel — Lusaka" },
-      { name: "description", content: "Talk to a Ulendo travel agent in Lusaka by phone, WhatsApp or email." },
-      { property: "og:title", content: "Contact Ulendo Travel" },
+      { title: "Contact Trip Agent — Lusaka" },
+      { name: "description", content: "Talk to a Trip Agent travel agent in Lusaka by phone, WhatsApp or email." },
+      { property: "og:title", content: "Contact Trip Agent" },
       { property: "og:description", content: "Real travel agents in Lusaka, ready to help." },
     ],
   }),
@@ -22,16 +23,26 @@ function Contact() {
         <ul className="mt-6 space-y-2">
           <li>📍 Cairo Road, Lusaka</li>
           <li>📞 +260 97 000 0000</li>
-          <li>✉️ hello@ulendo.travel</li>
+          <li>✉️ hello@tripagent.travel</li>
         </ul>
       </div>
       <form
-        onSubmit={(e) => { e.preventDefault(); toast.success("Thanks! We'll be in touch soon."); e.currentTarget.reset(); }}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const form = e.currentTarget;
+          const f = new FormData(form);
+          const { error } = await supabase.from("inquiries").insert({
+            name: String(f.get("name")), contact: String(f.get("contact")), message: String(f.get("message")),
+          });
+          if (error) { toast.error("Sorry, that didn't send. Please try again."); return; }
+          toast.success("Thanks! We'll be in touch soon.");
+          form.reset();
+        }}
         className="space-y-3 rounded-2xl bg-card p-6 shadow-sm"
       >
-        <input required placeholder="Your name" className="w-full rounded-xl border bg-background px-3 py-3" />
-        <input required placeholder="Phone or email" className="w-full rounded-xl border bg-background px-3 py-3" />
-        <textarea required rows={4} placeholder="Where would you like to go?" className="w-full rounded-xl border bg-background px-3 py-3" />
+        <input name="name" required placeholder="Your name" className="w-full rounded-xl border bg-background px-3 py-3" />
+        <input name="contact" required placeholder="Phone or email" className="w-full rounded-xl border bg-background px-3 py-3" />
+        <textarea name="message" required rows={4} placeholder="Where would you like to go?" className="w-full rounded-xl border bg-background px-3 py-3" />
         <button className="w-full rounded-xl bg-accent py-3 font-bold text-accent-foreground">Send</button>
       </form>
     </main>

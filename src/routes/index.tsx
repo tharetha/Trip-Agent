@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 import hero from "@/assets/hero-falls.jpg";
 import safari from "@/assets/safari.jpg";
 import kariba from "@/assets/kariba.jpg";
@@ -9,9 +10,9 @@ import zanzibar from "@/assets/zanzibar.jpg";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Ulendo — Flights, Hotels & Holidays from Zambia" },
+      { title: "Trip Agent — Flights, Hotels & Holidays from Zambia" },
       { name: "description", content: "Book cheap flights, hotels and holiday packages from Lusaka, Ndola and Livingstone. Pay with Mobile Money." },
-      { property: "og:title", content: "Ulendo — Your journey starts here" },
+      { property: "og:title", content: "Trip Agent — Your journey starts here" },
       { property: "og:description", content: "Flights, hotels and holidays for Zambian travellers, priced in Kwacha." },
     ],
   }),
@@ -54,14 +55,32 @@ function Index() {
               ))}
             </div>
             <form
-              onSubmit={(e) => { e.preventDefault(); toast.success(`Searching ${tab.toLowerCase()}… an agent will confirm on WhatsApp shortly.`); }}
-              className="grid gap-3 md:grid-cols-5"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const f = new FormData(form);
+                const { error } = await supabase.from("bookings").insert({
+                  kind: tab,
+                  origin: String(f.get("origin")),
+                  destination: String(f.get("destination")),
+                  depart_date: String(f.get("depart")) || null,
+                  return_date: String(f.get("return")) || null,
+                  traveler_name: String(f.get("name")),
+                  phone: String(f.get("phone")),
+                });
+                if (error) { toast.error("Sorry, that didn't go through. Please try again."); return; }
+                toast.success("Request received! An agent will confirm with you shortly.");
+                form.reset();
+              }}
+              className="grid gap-3 md:grid-cols-4"
             >
-              <Field label={tab === "Hotels" ? "City or hotel" : "From"} placeholder={tab === "Hotels" ? "Livingstone" : "Lusaka (LUN)"} />
-              <Field label={tab === "Hotels" ? "Guests" : "To"} placeholder={tab === "Hotels" ? "2 adults" : "Johannesburg (JNB)"} />
-              <Field label="Depart" type="date" />
-              <Field label="Return" type="date" />
-              <button className="rounded-xl bg-accent px-6 py-3 font-bold text-accent-foreground md:mt-5">Search</button>
+              <Field name="origin" label={tab === "Hotels" ? "City or hotel" : "From"} placeholder={tab === "Hotels" ? "Livingstone" : "Lusaka (LUN)"} />
+              <Field name="destination" label={tab === "Hotels" ? "Guests" : "To"} placeholder={tab === "Hotels" ? "2 adults" : "Johannesburg (JNB)"} />
+              <Field name="depart" label="Depart" type="date" />
+              <Field name="return" label="Return" type="date" required={false} />
+              <Field name="name" label="Your name" placeholder="Chanda Mwila" />
+              <Field name="phone" label="Phone / WhatsApp" placeholder="+260 97…" type="tel" />
+              <button className="rounded-xl bg-accent px-6 py-3 font-bold text-accent-foreground md:col-span-2 md:mt-5">Request booking</button>
             </form>
           </div>
         </div>
@@ -115,11 +134,11 @@ function Index() {
   );
 }
 
-function Field({ label, placeholder, type = "text" }: { label: string; placeholder?: string; type?: string }) {
+function Field({ name, label, placeholder, type = "text", required = true }: { name: string; label: string; placeholder?: string; type?: string; required?: boolean }) {
   return (
     <label className="flex flex-col gap-1 text-xs font-bold uppercase text-muted-foreground">
       {label}
-      <input required type={type} placeholder={placeholder} className="rounded-xl border bg-background px-3 py-3 text-sm font-medium normal-case text-foreground" />
+      <input name={name} required={required} type={type} placeholder={placeholder} className="rounded-xl border bg-background px-3 py-3 text-sm font-medium normal-case text-foreground" />
     </label>
   );
 }
