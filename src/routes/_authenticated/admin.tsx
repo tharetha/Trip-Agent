@@ -49,7 +49,7 @@ function Admin() {
 
   async function update(id: string, patch: { status?: string; staff_notes?: string }) {
     const { error } = await supabase.from(tab).update(patch).eq("id", id);
-    if (error) return toast.error("Couldn't save. Try again.");
+    if (error) { toast.error("Couldn't save. Try again."); return; }
     toast.success("Saved");
     qc.invalidateQueries({ queryKey: [tab] });
   }
