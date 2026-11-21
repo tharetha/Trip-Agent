@@ -12,9 +12,13 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as BusesRouteImport } from './routes/buses'
 import { Route as ContactRouteImport } from './routes/contact'
 import { Route as HolidaysRouteImport } from './routes/holidays'
+import { Route as TrackRouteImport } from './routes/track'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
+import { Route as TicketCodeRouteImport } from './routes/ticket.$code'
+import { Route as TripIdRouteImport } from './routes/trip.$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -30,6 +34,11 @@ const AuthRoute = AuthRouteImport.update({
   path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BusesRoute = BusesRouteImport.update({
+  id: '/buses',
+  path: '/buses',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ContactRoute = ContactRouteImport.update({
   id: '/contact',
   path: '/contact',
@@ -40,56 +49,109 @@ const HolidaysRoute = HolidaysRouteImport.update({
   path: '/holidays',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TrackRoute = TrackRouteImport.update({
+  id: '/track',
+  path: '/track',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthenticatedAdminRoute = AuthenticatedAdminRouteImport.update({
   id: '/admin',
   path: '/admin',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const TicketCodeRoute = TicketCodeRouteImport.update({
+  id: '/ticket/$code',
+  path: '/ticket/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TripIdRoute = TripIdRouteImport.update({
+  id: '/trip/$id',
+  path: '/trip/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/buses': typeof BusesRoute
   '/contact': typeof ContactRoute
   '/holidays': typeof HolidaysRoute
+  '/track': typeof TrackRoute
   '/admin': typeof AuthenticatedAdminRoute
+  '/ticket/$code': typeof TicketCodeRoute
+  '/trip/$id': typeof TripIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/buses': typeof BusesRoute
   '/contact': typeof ContactRoute
   '/holidays': typeof HolidaysRoute
+  '/track': typeof TrackRoute
   '/admin': typeof AuthenticatedAdminRoute
+  '/ticket/$code': typeof TicketCodeRoute
+  '/trip/$id': typeof TripIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
+  '/buses': typeof BusesRoute
   '/contact': typeof ContactRoute
   '/holidays': typeof HolidaysRoute
+  '/track': typeof TrackRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
+  '/ticket/$code': typeof TicketCodeRoute
+  '/trip/$id': typeof TripIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/contact' | '/holidays' | '/admin'
+  fullPaths:
+    | '/'
+    | '/auth'
+    | '/buses'
+    | '/contact'
+    | '/holidays'
+    | '/track'
+    | '/admin'
+    | '/ticket/$code'
+    | '/trip/$id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/contact' | '/holidays' | '/admin'
+  to:
+    | '/'
+    | '/auth'
+    | '/buses'
+    | '/contact'
+    | '/holidays'
+    | '/track'
+    | '/admin'
+    | '/ticket/$code'
+    | '/trip/$id'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/auth'
+    | '/buses'
     | '/contact'
     | '/holidays'
+    | '/track'
     | '/_authenticated/admin'
+    | '/ticket/$code'
+    | '/trip/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  BusesRoute: typeof BusesRoute
   ContactRoute: typeof ContactRoute
   HolidaysRoute: typeof HolidaysRoute
+  TrackRoute: typeof TrackRoute
+  TicketCodeRoute: typeof TicketCodeRoute
+  TripIdRoute: typeof TripIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -115,6 +177,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/buses': {
+      id: '/buses'
+      path: '/buses'
+      fullPath: '/buses'
+      preLoaderRoute: typeof BusesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/contact': {
       id: '/contact'
       path: '/contact'
@@ -129,12 +198,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HolidaysRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/track': {
+      id: '/track'
+      path: '/track'
+      fullPath: '/track'
+      preLoaderRoute: typeof TrackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_authenticated/admin': {
       id: '/_authenticated/admin'
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AuthenticatedAdminRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/ticket/$code': {
+      id: '/ticket/$code'
+      path: '/ticket/$code'
+      fullPath: '/ticket/$code'
+      preLoaderRoute: typeof TicketCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/trip/$id': {
+      id: '/trip/$id'
+      path: '/trip/$id'
+      fullPath: '/trip/$id'
+      preLoaderRoute: typeof TripIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -154,8 +244,12 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  BusesRoute: BusesRoute,
   ContactRoute: ContactRoute,
   HolidaysRoute: HolidaysRoute,
+  TrackRoute: TrackRoute,
+  TicketCodeRoute: TicketCodeRoute,
+  TripIdRoute: TripIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

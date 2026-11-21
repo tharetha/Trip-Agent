@@ -31,3 +31,18 @@ export function lusakaToIso(local: string) {
 }
 
 export const CITIES = ["Lusaka", "Ndola", "Kitwe", "Livingstone", "Chipata", "Kabwe", "Solwezi", "Kasama", "Mansa", "Chingola"];
+
+export const BUS_TYPES = ["Standard", "Luxury", "Executive", "Sleeper"];
+export const LIVE_STATUSES = [
+  { value: "on_time", label: "On time" },
+  { value: "delayed", label: "Delayed" },
+  { value: "boarding", label: "Boarding" },
+  { value: "departed", label: "On the road" },
+  { value: "arrived", label: "Arrived" },
+] as const;
+export function liveLabel(v: string) {
+  return LIVE_STATUSES.find((s) => s.value === v)?.label ?? v;
+}
+export function lusakaHour(d: string) {
+  return Number(new Date(d).toLocaleString("en-GB", { hour: "2-digit", hour12: false, timeZone: "Africa/Lusaka" }));
+}

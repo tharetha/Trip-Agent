@@ -56,6 +56,79 @@ export type Database = {
         }
         Relationships: []
       }
+      bus_bookings: {
+        Row: {
+          created_at: string
+          dropoff_stop_id: string | null
+          id: string
+          passenger_name: string
+          payment_method: string
+          payment_ref: string | null
+          payment_status: string
+          phone: string
+          pickup_stop_id: string | null
+          seats: number
+          status: string
+          ticket_code: string
+          total: number
+          trip_id: string
+        }
+        Insert: {
+          created_at?: string
+          dropoff_stop_id?: string | null
+          id?: string
+          passenger_name: string
+          payment_method: string
+          payment_ref?: string | null
+          payment_status?: string
+          phone: string
+          pickup_stop_id?: string | null
+          seats: number
+          status?: string
+          ticket_code: string
+          total: number
+          trip_id: string
+        }
+        Update: {
+          created_at?: string
+          dropoff_stop_id?: string | null
+          id?: string
+          passenger_name?: string
+          payment_method?: string
+          payment_ref?: string | null
+          payment_status?: string
+          phone?: string
+          pickup_stop_id?: string | null
+          seats?: number
+          status?: string
+          ticket_code?: string
+          total?: number
+          trip_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bus_bookings_dropoff_stop_id_fkey"
+            columns: ["dropoff_stop_id"]
+            isOneToOne: false
+            referencedRelation: "trip_stops"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bus_bookings_pickup_stop_id_fkey"
+            columns: ["pickup_stop_id"]
+            isOneToOne: false
+            referencedRelation: "trip_stops"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bus_bookings_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       inquiries: {
         Row: {
           contact: string
@@ -86,6 +159,53 @@ export type Database = {
         }
         Relationships: []
       }
+      operator_members: {
+        Row: {
+          operator_id: string
+          user_id: string
+        }
+        Insert: {
+          operator_id: string
+          user_id: string
+        }
+        Update: {
+          operator_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "operator_members_operator_id_fkey"
+            columns: ["operator_id"]
+            isOneToOne: false
+            referencedRelation: "operators"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      operators: {
+        Row: {
+          approved: boolean
+          created_at: string
+          id: string
+          name: string
+          phone: string
+        }
+        Insert: {
+          approved?: boolean
+          created_at?: string
+          id?: string
+          name: string
+          phone: string
+        }
+        Update: {
+          approved?: boolean
+          created_at?: string
+          id?: string
+          name?: string
+          phone?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           created_at: string
@@ -106,6 +226,97 @@ export type Database = {
           job_title?: string | null
         }
         Relationships: []
+      }
+      trip_stops: {
+        Row: {
+          id: string
+          kind: string
+          name: string
+          stop_time: string | null
+          trip_id: string
+        }
+        Insert: {
+          id?: string
+          kind: string
+          name: string
+          stop_time?: string | null
+          trip_id: string
+        }
+        Update: {
+          id?: string
+          kind?: string
+          name?: string
+          stop_time?: string | null
+          trip_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trip_stops_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      trips: {
+        Row: {
+          bus_name: string | null
+          bus_type: string
+          created_at: string
+          delay_minutes: number
+          depart_at: string
+          destination: string
+          eta_at: string
+          id: string
+          live_status: string
+          operator_id: string
+          origin: string
+          price: number
+          seats_total: number
+          status: string
+        }
+        Insert: {
+          bus_name?: string | null
+          bus_type?: string
+          created_at?: string
+          delay_minutes?: number
+          depart_at: string
+          destination: string
+          eta_at: string
+          id?: string
+          live_status?: string
+          operator_id: string
+          origin: string
+          price: number
+          seats_total?: number
+          status?: string
+        }
+        Update: {
+          bus_name?: string | null
+          bus_type?: string
+          created_at?: string
+          delay_minutes?: number
+          depart_at?: string
+          destination?: string
+          eta_at?: string
+          id?: string
+          live_status?: string
+          operator_id?: string
+          origin?: string
+          price?: number
+          seats_total?: number
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "trips_operator_id_fkey"
+            columns: ["operator_id"]
+            isOneToOne: false
+            referencedRelation: "operators"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       user_roles: {
         Row: {
@@ -130,6 +341,44 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      book_trip: {
+        Args: {
+          _dropoff: string
+          _method: string
+          _name: string
+          _phone: string
+          _pickup: string
+          _ref: string
+          _seats: number
+          _trip: string
+        }
+        Returns: string
+      }
+      get_ticket: {
+        Args: { _code: string }
+        Returns: {
+          bus_name: string
+          bus_type: string
+          delay_minutes: number
+          depart_at: string
+          destination: string
+          dropoff: string
+          eta_at: string
+          live_status: string
+          operator_name: string
+          operator_phone: string
+          origin: string
+          passenger_name: string
+          payment_method: string
+          payment_status: string
+          pickup: string
+          pickup_time: string
+          seats: number
+          status: string
+          ticket_code: string
+          total: number
+        }[]
+      }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -137,6 +386,29 @@ export type Database = {
         }
         Returns: boolean
       }
+      is_operator_member: { Args: { _op: string }; Returns: boolean }
+      is_trip_member: { Args: { _trip: string }; Returns: boolean }
+      operator_approved: { Args: { _op: string }; Returns: boolean }
+      register_operator: {
+        Args: { _name: string; _phone: string }
+        Returns: string
+      }
+      search_trips: {
+        Args: { _date: string; _from: string; _to: string }
+        Returns: {
+          bus_name: string
+          bus_type: string
+          depart_at: string
+          destination: string
+          eta_at: string
+          id: string
+          operator_name: string
+          origin: string
+          price: number
+          seats_left: number
+        }[]
+      }
+      seats_left: { Args: { _trip: string }; Returns: number }
     }
     Enums: {
       app_role: "admin" | "staff"
