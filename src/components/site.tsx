@@ -2,7 +2,9 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 const nav = [
-  { to: "/", label: "Flights" },
+  { to: "/", label: "Buses" },
+  { to: "/track", label: "Track ticket" },
+  { to: "/operator", label: "For operators" },
   { to: "/holidays", label: "Holidays" },
   { to: "/contact", label: "Contact" },
 ] as const;
@@ -45,14 +47,15 @@ export function SiteFooter() {
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 md:grid-cols-4">
         <div className="md:col-span-2">
           <p className="font-display text-2xl">Trip Agent<span className="text-accent">.</span></p>
-          <p className="mt-2 max-w-sm text-sm opacity-80">Zambia's home for flights, hotels and holidays. Pay in Kwacha via Mobile Money or card.</p>
+          <p className="mt-2 max-w-sm text-sm opacity-80">Zambia's home for intercity bus tickets. Pay in Kwacha via Mobile Money or card.</p>
         </div>
         <div className="text-sm opacity-90">
           <p className="mb-2 font-bold">Explore</p>
-          <p><Link to="/">Flights & Hotels</Link></p>
+          <p><Link to="/">Bus tickets</Link></p>
+          <p><Link to="/track">Track ticket</Link></p>
           <p><Link to="/holidays">Holiday packages</Link></p>
           <p><Link to="/contact">Contact</Link></p>
-          <p><Link to="/admin">Staff login</Link></p>
+          <p><Link to="/admin">Owner login</Link></p>
         </div>
         <div className="text-sm opacity-90">
           <p className="mb-2 font-bold">Reach us</p>

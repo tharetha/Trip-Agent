@@ -31,11 +31,11 @@ function AuthPage() {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       setBusy(false);
       if (error) { toast.error(error.message); return; }
-      navigate({ to: "/admin" });
+      navigate({ to: "/operator" });
     } else {
       const { error } = await supabase.auth.signUp({
         email, password,
-        options: { emailRedirectTo: `${window.location.origin}/admin`, data: { full_name: String(f.get("full_name")) } },
+        options: { emailRedirectTo: `${window.location.origin}/operator`, data: { full_name: String(f.get("full_name")) } },
       });
       setBusy(false);
       if (error) { toast.error(error.message); return; }
@@ -46,7 +46,7 @@ function AuthPage() {
 
   return (
     <main className="mx-auto max-w-sm px-4 py-16">
-      <h1 className="text-3xl font-semibold">{mode === "in" ? "Staff sign in" : "Create owner account"}</h1>
+      <h1 className="text-3xl font-semibold">{mode === "in" ? "Sign in" : "Create account"}</h1>
       <form onSubmit={submit} className="mt-6 space-y-3 rounded-2xl bg-card p-6 shadow-sm">
         {mode === "up" && <input name="full_name" required placeholder="Full name" className="w-full rounded-xl border bg-background px-3 py-3" />}
         <input name="email" type="email" required placeholder="Email" className="w-full rounded-xl border bg-background px-3 py-3" />
@@ -56,7 +56,7 @@ function AuthPage() {
         </button>
       </form>
       <button onClick={() => setMode(mode === "in" ? "up" : "in")} className="mt-4 text-sm text-muted-foreground underline">
-        {mode === "in" ? "First time? Create the owner account" : "Already have an account? Sign in"}
+        {mode === "in" ? "New operator? Create an account" : "Already have an account? Sign in"}
       </button>
     </main>
   );

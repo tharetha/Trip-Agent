@@ -22,7 +22,7 @@ const STATUSES = ["new", "contacted", "confirmed", "completed", "cancelled"] as 
 function Admin() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"bookings" | "inquiries">("bookings");
+  const [tab, setTab] = useState<"bookings" | "inquiries" | "operators">("operators");
 
   const me = useQuery({
     queryKey: ["me"],
@@ -39,16 +39,16 @@ function Admin() {
 
   const rows = useQuery({
     queryKey: [tab],
-    enabled: !!me.data?.isAdmin,
+    enabled: !!me.data?.isAdmin && tab !== "operators",
     queryFn: async () => {
-      const { data, error } = await supabase.from(tab).select("*").order("created_at", { ascending: false });
+      const { data, error } = await supabase.from(tab as "bookings").select("*").order("created_at", { ascending: false });
       if (error) throw error;
       return data as any[];
     },
   });
 
   async function update(id: string, patch: { status?: string; staff_notes?: string }) {
-    const { error } = await supabase.from(tab).update(patch).eq("id", id);
+    const { error } = await supabase.from(tab as "bookings").update(patch).eq("id", id);
     if (error) { toast.error("Couldn't save. Try again."); return; }
     toast.success("Saved");
     qc.invalidateQueries({ queryKey: [tab] });
@@ -87,7 +87,7 @@ function Admin() {
       </div>
 
       <div className="mt-6 flex gap-2">
-        {(["bookings", "inquiries"] as const).map((t) => (
+        {(["operators", "bookings", "inquiries"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)}
             className={`rounded-full px-4 py-2 text-sm font-bold capitalize ${tab === t ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
             {t}
@@ -95,6 +95,7 @@ function Admin() {
         ))}
       </div>
 
+      {tab === "operators" ? <Operators /> : <>
       <div className="mt-4 flex flex-wrap gap-2 text-xs">
         {counts.map(([s, n]) => (
           <span key={s} className="rounded-full bg-secondary px-3 py-1 capitalize">{s}: <b>{n}</b></span>
@@ -141,6 +142,38 @@ function Admin() {
           </article>
         ))}
       </div>
+      </>}
     </main>
+  );
+}
+
+function Operators() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["admin-operators"],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("operators").select("*").order("created_at", { ascending: false });
+      if (error) throw error;
+      return data;
+    },
+  });
+  async function setApproved(id: string, approved: boolean) {
+    const { error } = await supabase.from("operators").update({ approved }).eq("id", id);
+    if (error) { toast.error("Couldn't save"); return; }
+    toast.success(approved ? "Operator approved" : "Operator hidden");
+    qc.invalidateQueries({ queryKey: ["admin-operators"] });
+  }
+  return (
+    <div className="mt-6 space-y-3">
+      {q.data?.length === 0 && <p className="text-muted-foreground">No bus operators have registered yet.</p>}
+      {q.data?.map((o) => (
+        <article key={o.id} className="flex items-center justify-between gap-3 rounded-2xl border bg-card p-4">
+          <div><p className="font-semibold">{o.name}</p><p className="text-sm text-muted-foreground">{o.phone} · joined {new Date(o.created_at).toLocaleDateString()}</p></div>
+          <button onClick={() => setApproved(o.id, !o.approved)} className={`rounded-full px-4 py-2 text-sm font-bold ${o.approved ? "border" : "bg-accent text-accent-foreground"}`}>
+            {o.approved ? "Approved · hide" : "Approve"}
+          </button>
+        </article>
+      ))}
+    </div>
   );
 }
