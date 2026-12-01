@@ -28,6 +28,7 @@ export type Database = {
           status: string
           traveler_name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           depart_date?: string | null
@@ -73,6 +74,7 @@ export type Database = {
           total: number
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           dropoff_stop_id?: string | null
@@ -139,6 +141,7 @@ export type Database = {
           staff_notes: string | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           contact: string
           created_at?: string
@@ -164,6 +167,7 @@ export type Database = {
           operator_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           operator_id: string
           user_id: string
@@ -190,6 +194,7 @@ export type Database = {
           name: string
           phone: string
         }
+        ComputedFields: never
         Insert: {
           approved?: boolean
           created_at?: string
@@ -213,6 +218,7 @@ export type Database = {
           id: string
           job_title: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           full_name?: string | null
@@ -235,6 +241,7 @@ export type Database = {
           stop_time: string | null
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           kind: string
@@ -276,6 +283,7 @@ export type Database = {
           seats_total: number
           status: string
         }
+        ComputedFields: never
         Insert: {
           bus_name?: string | null
           bus_type?: string
@@ -324,6 +332,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
