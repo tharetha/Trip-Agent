@@ -107,11 +107,11 @@ function Dashboard({ operatorId }: { operatorId: string }) {
   const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lusaka" });
   const todayTrips = (trips.data ?? []).filter((t) => new Date(t.depart_at).toLocaleDateString("en-CA", { timeZone: "Africa/Lusaka" }) === todayStr);
 
-  async function updBooking(id: string, patch: Record<string, string>) {
+  async function updBooking(id: string, patch: { status?: string; payment_status?: string }) {
     const { error } = await supabase.from("bus_bookings").update(patch).eq("id", id);
     if (error) toast.error("Couldn't save"); else { toast.success("Saved"); refresh(); }
   }
-  async function updTrip(id: string, patch: Record<string, string | number>) {
+  async function updTrip(id: string, patch: { live_status?: string; delay_minutes?: number; status?: string }) {
     const { error } = await supabase.from("trips").update(patch).eq("id", id);
     if (error) toast.error("Couldn't save"); else { toast.success("Saved"); refresh(); }
   }
