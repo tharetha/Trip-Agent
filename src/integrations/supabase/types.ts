@@ -14,6 +14,40 @@ export type Database = {
   }
   public: {
     Tables: {
+      booking_seats: {
+        Row: {
+          booking_id: string
+          seat_no: number
+          trip_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          booking_id: string
+          seat_no: number
+          trip_id: string
+        }
+        Update: {
+          booking_id?: string
+          seat_no?: number
+          trip_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "booking_seats_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bus_bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "booking_seats_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bookings: {
         Row: {
           created_at: string
@@ -68,11 +102,13 @@ export type Database = {
           payment_status: string
           phone: string
           pickup_stop_id: string | null
+          seat_numbers: number[]
           seats: number
           status: string
           ticket_code: string
           total: number
           trip_id: string
+          user_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -85,11 +121,13 @@ export type Database = {
           payment_status?: string
           phone: string
           pickup_stop_id?: string | null
+          seat_numbers?: number[]
           seats: number
           status?: string
           ticket_code: string
           total: number
           trip_id: string
+          user_id?: string | null
         }
         Update: {
           created_at?: string
@@ -101,11 +139,13 @@ export type Database = {
           payment_status?: string
           phone?: string
           pickup_stop_id?: string | null
+          seat_numbers?: number[]
           seats?: number
           status?: string
           ticket_code?: string
           total?: number
           trip_id?: string
+          user_id?: string | null
         }
         Relationships: [
           {
@@ -280,6 +320,7 @@ export type Database = {
           operator_id: string
           origin: string
           price: number
+          seat_layout: string
           seats_total: number
           status: string
         }
@@ -297,6 +338,7 @@ export type Database = {
           operator_id: string
           origin: string
           price: number
+          seat_layout?: string
           seats_total?: number
           status?: string
         }
@@ -313,6 +355,7 @@ export type Database = {
           operator_id?: string
           origin?: string
           price?: number
+          seat_layout?: string
           seats_total?: number
           status?: string
         }
@@ -350,6 +393,19 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      book_seats: {
+        Args: {
+          _dropoff: string
+          _method: string
+          _name: string
+          _phone: string
+          _pickup: string
+          _ref: string
+          _seats: number[]
+          _trip: string
+        }
+        Returns: string
+      }
       book_trip: {
         Args: {
           _dropoff: string
@@ -382,6 +438,7 @@ export type Database = {
           payment_status: string
           pickup: string
           pickup_time: string
+          seat_numbers: number[]
           seats: number
           status: string
           ticket_code: string
@@ -409,15 +466,19 @@ export type Database = {
           bus_type: string
           depart_at: string
           destination: string
+          dropoffs: string[]
           eta_at: string
           id: string
           operator_name: string
           origin: string
+          pickups: string[]
           price: number
           seats_left: number
+          seats_total: number
         }[]
       }
       seats_left: { Args: { _trip: string }; Returns: number }
+      taken_seats: { Args: { _trip: string }; Returns: number[] }
     }
     Enums: {
       app_role: "admin" | "staff"

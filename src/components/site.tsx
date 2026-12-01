@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { useSession } from "@/hooks/use-session";
+import { supabase } from "@/integrations/supabase/client";
 
 const nav = [
   { to: "/", label: "Buses" },
@@ -11,9 +13,10 @@ const nav = [
 
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
+  const { user, ready } = useSession();
   return (
     <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
-      <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
         <Link to="/" className="font-display text-2xl font-semibold text-primary">
           Trip Agent<span className="text-accent">.</span>
         </Link>
@@ -24,17 +27,22 @@ export function SiteHeader() {
             </Link>
           ))}
         </nav>
-        <a href="https://wa.me/260970000000" className="hidden rounded-full bg-accent px-4 py-2 text-sm font-bold text-accent-foreground md:inline-block">
-          WhatsApp us
-        </a>
-        <button aria-label="Menu" className="md:hidden text-2xl" onClick={() => setOpen(!open)}>☰</button>
+        <div className="hidden items-center gap-2 md:flex">
+          {ready && (user ? (
+            <button onClick={() => supabase.auth.signOut()} className="rounded-full border px-4 py-2 text-sm font-semibold" title={user.email ?? ""}>Sign out</button>
+          ) : (
+            <Link to="/auth" search={{ redirect: "/" }} className="rounded-full bg-primary px-4 py-2 text-sm font-bold text-primary-foreground">Sign in</Link>
+          ))}
+        </div>
+        <button aria-label="Menu" className="text-2xl md:hidden" onClick={() => setOpen(!open)}>☰</button>
       </div>
       {open && (
         <nav className="flex flex-col gap-3 border-t px-4 py-4 font-semibold md:hidden">
           {nav.map((n) => (
             <Link key={n.to} to={n.to} onClick={() => setOpen(false)}>{n.label}</Link>
           ))}
-          <a href="https://wa.me/260970000000" className="text-accent">WhatsApp us</a>
+          {user ? <button className="text-left text-accent" onClick={() => { supabase.auth.signOut(); setOpen(false); }}>Sign out</button>
+            : <Link to="/auth" search={{ redirect: "/" }} className="text-accent" onClick={() => setOpen(false)}>Sign in</Link>}
         </nav>
       )}
     </header>

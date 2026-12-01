@@ -71,3 +71,18 @@
 @utility input {
   @apply w-full rounded-xl border bg-background px-3 py-3 text-sm font-medium normal-case text-foreground;
 }
+
+:root {
+  --gradient-hero: linear-gradient(135deg, oklch(0.32 0.08 160), oklch(0.42 0.1 175));
+  --shadow-elevated: 0 24px 60px -24px oklch(0.25 0.06 160 / 45%);
+  --seat-free: oklch(1 0 0);
+  --seat-taken: oklch(0.88 0.01 80);
+}
+@theme inline {
+  --color-seat-free: var(--seat-free);
+  --color-seat-taken: var(--seat-taken);
+  --shadow-elevated: var(--shadow-elevated);
+}
+@utility bg-hero-gradient {
+  background-image: var(--gradient-hero);
+}
