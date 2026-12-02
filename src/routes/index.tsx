@@ -25,12 +25,12 @@ function Index() {
       <section className="relative overflow-hidden">
         <img src={hero} alt="Road towards Victoria Falls" width={1600} height={912} className="absolute inset-0 h-full w-full object-cover" />
         <div className="absolute inset-0 bg-hero-overlay" />
-        <div className="relative mx-auto max-w-6xl px-4 pb-20 pt-10 md:pb-28 md:pt-20">
+        <div className="relative mx-auto max-w-6xl px-4 pb-12 pt-6 md:pb-28 md:pt-20">
           <div className="mb-6 flex gap-2 text-sm font-bold">
             <span className="rounded-full bg-card px-4 py-2 text-primary">🚌 Bus tickets</span>
             <Link to="/holidays" className="rounded-full bg-card/20 px-4 py-2 text-primary-foreground backdrop-blur">🌴 Holidays</Link>
           </div>
-          <h1 className="max-w-3xl text-4xl font-semibold leading-tight text-primary-foreground md:text-6xl">Book intercity buses across Zambia.</h1>
+          <h1 className="max-w-3xl text-3xl font-semibold leading-tight text-primary-foreground md:text-6xl">Book intercity buses across Zambia.</h1>
           <p className="mt-3 max-w-xl text-primary-foreground/90">Compare operators, pick your exact seat and board where it suits you. Pay with Airtel Money, MTN MoMo, Zamtel Kwacha or cash.</p>
           <div className="mt-8"><BusSearch /></div>
         </div>
@@ -63,7 +63,7 @@ function Index() {
       </section>
 
       <section className="mx-auto max-w-6xl px-4">
-        <div className="grid gap-6 rounded-3xl bg-hero-gradient p-8 text-primary-foreground md:grid-cols-[1fr_auto] md:items-center md:p-10">
+        <div className="grid gap-6 bg-primary p-8 text-primary-foreground md:grid-cols-[1fr_auto] md:items-center md:p-10">
           <div>
             <h2 className="text-3xl font-semibold">Already booked?</h2>
             <p className="mt-1 opacity-90">Check your ticket, seat numbers and live bus status with your ticket code.</p>

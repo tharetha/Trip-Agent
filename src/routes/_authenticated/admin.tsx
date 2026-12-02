@@ -58,7 +58,7 @@ function Admin() {
     await qc.cancelQueries();
     qc.clear();
     await supabase.auth.signOut();
-    navigate({ to: "/auth", replace: true });
+    navigate({ to: "/auth", search: { redirect: "/" }, replace: true });
   }
 
   if (me.isLoading) return <main className="mx-auto max-w-6xl px-4 py-12">Loading…</main>;

@@ -1,6 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { CITIES } from "@/lib/bus";
+import { Button } from "@/components/ui/button";
 
 function lusakaDate(offsetDays = 0) {
   const d = new Date(Date.now() + offsetDays * 86400000);
@@ -23,19 +24,19 @@ export function BusSearch({ initial, compact = false }: { initial?: { from: stri
       <datalist id="cities">{CITIES.map((c) => <option key={c} value={c} />)}</datalist>
       <div className="grid gap-3 md:grid-cols-[1fr_auto_1fr_1fr_auto] md:items-end">
         <Field label="From"><input aria-label="From" list="cities" required value={from} onChange={(e) => setFrom(e.target.value)} placeholder="Leaving from" className="input text-base font-semibold" /></Field>
-        <button type="button" aria-label="Swap cities" onClick={() => { setFrom(to); setTo(from); }}
-          className="mx-auto -my-2 flex h-10 w-10 items-center justify-center rounded-full border bg-background text-lg md:my-0 md:mb-1">⇄</button>
+        <Button variant="outline" type="button" aria-label="Swap cities" onClick={() => { setFrom(to); setTo(from); }}
+          className="mx-auto -my-2 flex h-10 w-10 items-center justify-center rounded-full border bg-background text-lg md:my-0 md:mb-1">⇄</Button>
         <Field label="To"><input aria-label="To" list="cities" required value={to} onChange={(e) => setTo(e.target.value)} placeholder="Going to" className="input text-base font-semibold" /></Field>
         <Field label="Travel date">
           <input aria-label="Travel date" type="date" min={today} required value={date} onChange={(e) => setDate(e.target.value)} className="input text-base font-semibold" />
         </Field>
-        <button className="rounded-xl bg-accent px-8 py-3.5 text-base font-bold text-accent-foreground">Search buses</button>
+        <Button type="submit" className="h-12 rounded-xl bg-accent px-8 text-base font-bold text-accent-foreground">Search buses</Button>
       </div>
       {!compact && (
         <div className="mt-3 flex flex-wrap gap-2 text-sm">
           {[["Today", today], ["Tomorrow", tomorrow]].map(([l, v]) => (
-            <button type="button" key={l} onClick={() => setDate(v!)}
-              className={`rounded-full border px-3 py-1 font-semibold ${date === v ? "border-accent bg-accent/10 text-accent" : "text-muted-foreground"}`}>{l}</button>
+            <Button variant="outline" type="button" key={l} onClick={() => { if (v) setDate(v); }}
+              className={`rounded-full border px-3 py-1 font-semibold ${date === v ? "border-accent bg-accent/10 text-accent" : "text-muted-foreground"}`}>{l}</Button>
           ))}
         </div>
       )}

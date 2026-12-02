@@ -54,7 +54,7 @@ function Ticket() {
           </div>
           <dl className="grid grid-cols-2 gap-3 text-sm">
             <Item k="Passenger" v={t.passenger_name} />
-            <Item k="Seats" v={String(t.seats)} />
+            <Item k="Seats" v={t.seat_numbers?.length ? t.seat_numbers.join(", ") : String(t.seats)} />
             <Item k="Pick-up" v={t.pickup ? `${t.pickup}${t.pickup_time ? " · " + time(t.pickup_time) : ""}` : "Main station"} />
             <Item k="Drop-off" v={t.dropoff ?? "Main station"} />
             <Item k="Total" v={kwacha(t.total)} />

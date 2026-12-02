@@ -36,7 +36,7 @@
 
 :root {
   --radius: 0.875rem;
-  --background: oklch(0.985 0.008 80);
+  --background: oklch(0.985 0.003 160);
   --foreground: oklch(0.22 0.04 160);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.22 0.04 160);
@@ -44,7 +44,7 @@
   --popover-foreground: oklch(0.22 0.04 160);
   --primary: oklch(0.38 0.08 160);
   --primary-foreground: oklch(0.98 0.01 80);
-  --secondary: oklch(0.94 0.03 80);
+  --secondary: oklch(0.95 0.018 160);
   --secondary-foreground: oklch(0.3 0.05 160);
   --muted: oklch(0.95 0.015 80);
   --muted-foreground: oklch(0.48 0.03 160);

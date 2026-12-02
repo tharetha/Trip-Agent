@@ -29,6 +29,13 @@
       "when": 1796157768648,
       "tag": "0003_seat_selection",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796171443425,
+      "tag": "0004_protect_seat_inventory",
+      "breakpoints": true
     }
   ]
 }
