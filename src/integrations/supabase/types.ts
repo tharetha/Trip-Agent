@@ -14,6 +14,39 @@ export type Database = {
   }
   public: {
     Tables: {
+      booking_activity: {
+        Row: {
+          booking_id: string
+          created_at: string
+          id: string
+          kind: string
+          message: string
+        }
+        ComputedFields: never
+        Insert: {
+          booking_id: string
+          created_at?: string
+          id?: string
+          kind: string
+          message: string
+        }
+        Update: {
+          booking_id?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          message?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "booking_activity_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bus_bookings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       booking_seats: {
         Row: {
           booking_id: string
@@ -251,6 +284,58 @@ export type Database = {
         }
         Relationships: []
       }
+      passenger_tickets: {
+        Row: {
+          booking_id: string
+          id: string
+          issued_at: string
+          passenger_name: string
+          seat_no: number
+          trip_id: string
+          used_at: string | null
+          used_by: string | null
+          verification_token: string
+        }
+        ComputedFields: never
+        Insert: {
+          booking_id: string
+          id?: string
+          issued_at?: string
+          passenger_name: string
+          seat_no: number
+          trip_id: string
+          used_at?: string | null
+          used_by?: string | null
+          verification_token?: string
+        }
+        Update: {
+          booking_id?: string
+          id?: string
+          issued_at?: string
+          passenger_name?: string
+          seat_no?: number
+          trip_id?: string
+          used_at?: string | null
+          used_by?: string | null
+          verification_token?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "passenger_tickets_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bus_bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "passenger_tickets_trip_id_fkey"
+            columns: ["trip_id"]
+            isOneToOne: false
+            referencedRelation: "trips"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           created_at: string
@@ -315,6 +400,9 @@ export type Database = {
           depart_at: string
           destination: string
           eta_at: string
+          gps_latitude: number | null
+          gps_longitude: number | null
+          gps_updated_at: string | null
           id: string
           live_status: string
           operator_id: string
@@ -333,6 +421,9 @@ export type Database = {
           depart_at: string
           destination: string
           eta_at: string
+          gps_latitude?: number | null
+          gps_longitude?: number | null
+          gps_updated_at?: string | null
           id?: string
           live_status?: string
           operator_id: string
@@ -350,6 +441,9 @@ export type Database = {
           depart_at?: string
           destination?: string
           eta_at?: string
+          gps_latitude?: number | null
+          gps_longitude?: number | null
+          gps_updated_at?: string | null
           id?: string
           live_status?: string
           operator_id?: string
@@ -479,6 +573,14 @@ export type Database = {
       }
       seats_left: { Args: { _trip: string }; Returns: number }
       taken_seats: { Args: { _trip: string }; Returns: number[] }
+      update_trip_gps: {
+        Args: { _latitude: number; _longitude: number; _trip: string }
+        Returns: undefined
+      }
+      verify_passenger_ticket: {
+        Args: { _board?: boolean; _token: string; _trip: string }
+        Returns: Json
+      }
     }
     Enums: {
       app_role: "admin" | "staff"

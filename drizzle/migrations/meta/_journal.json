@@ -36,6 +36,13 @@
       "when": 1796171443425,
       "tag": "0004_protect_seat_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796369153222,
+      "tag": "0005_customer_digital_tickets",
+      "breakpoints": true
     }
   ]
 }
