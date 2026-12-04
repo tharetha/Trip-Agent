@@ -1,10 +1,14 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { useQueryClient } from '@tanstack/react-query';
+import { Button } from '@/components/ui/button';
+import { Menu, LogOut } from 'lucide-react';
 import { useSession } from "@/hooks/use-session";
 import { supabase } from "@/integrations/supabase/client";
 
 const nav = [
   { to: "/", label: "Buses" },
+  { to: '/my-trips', label: 'My Trips' },
   { to: "/track", label: "Track ticket" },
   { to: "/operator", label: "For operators" },
   { to: "/holidays", label: "Holidays" },
@@ -14,34 +18,37 @@ const nav = [
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
   const { user, ready } = useSession();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  async function signOut() { await qc.cancelQueries(); qc.clear(); await supabase.auth.signOut(); setOpen(false); navigate({to:'/auth',search:{redirect:'/'},replace:true}); }
   return (
     <header className="sticky top-0 z-40 border-b bg-background/90 backdrop-blur">
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
         <Link to="/" className="font-display text-2xl font-semibold text-primary">
           Trip Agent<span className="text-accent">.</span>
         </Link>
-        <nav className="hidden gap-6 text-sm font-semibold md:flex">
+        <nav className="hidden gap-4 text-sm font-semibold lg:flex">
           {nav.map((n) => (
             <Link key={n.to} to={n.to} className="hover:text-accent" activeProps={{ className: "text-accent" }} activeOptions={{ exact: true }}>
               {n.label}
             </Link>
           ))}
         </nav>
-        <div className="hidden items-center gap-2 md:flex">
+        <div className="hidden items-center gap-2 lg:flex">
           {ready && (user ? (
-            <button onClick={() => supabase.auth.signOut()} className="rounded-full border px-4 py-2 text-sm font-semibold" title={user.email ?? ""}>Sign out</button>
+            <Button variant="outline" onClick={signOut}><LogOut className="size-4"/> Sign out</Button>
           ) : (
             <Link to="/auth" search={{ redirect: "/" }} className="rounded-full bg-primary px-4 py-2 text-sm font-bold text-primary-foreground">Sign in</Link>
           ))}
         </div>
-        <button aria-label="Menu" className="text-2xl md:hidden" onClick={() => setOpen(!open)}>☰</button>
+        <Button aria-label="Menu" variant="ghost" size="icon" className="lg:hidden" onClick={() => setOpen(!open)}><Menu/></Button>
       </div>
       {open && (
-        <nav className="flex flex-col gap-3 border-t px-4 py-4 font-semibold md:hidden">
+        <nav className="flex flex-col gap-3 border-t px-4 py-4 font-semibold lg:hidden">
           {nav.map((n) => (
             <Link key={n.to} to={n.to} onClick={() => setOpen(false)}>{n.label}</Link>
           ))}
-          {user ? <button className="text-left text-accent" onClick={() => { supabase.auth.signOut(); setOpen(false); }}>Sign out</button>
+          {user ? <Button variant="outline" onClick={signOut}>Sign out</Button>
             : <Link to="/auth" search={{ redirect: "/" }} className="text-accent" onClick={() => setOpen(false)}>Sign in</Link>}
         </nav>
       )}

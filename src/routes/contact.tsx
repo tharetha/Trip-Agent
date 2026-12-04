@@ -5,6 +5,8 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/contact")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Contact Trip Agent — Lusaka" },
       { name: "description", content: "Talk to a Trip Agent travel agent in Lusaka by phone, WhatsApp or email." },
       { property: "og:title", content: "Contact Trip Agent" },

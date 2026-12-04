@@ -3,6 +3,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 export const Route = createFileRoute("/track")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Track your bus — Trip Agent" },
       { name: "description", content: "Enter your ticket code to see your booking and live bus status." },
       { property: "og:title", content: "Track your bus — Trip Agent" },

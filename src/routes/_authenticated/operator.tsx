@@ -4,10 +4,14 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { BUS_TYPES, LIVE_STATUSES, day, kwacha, lusakaToIso, paymentLabel, time } from "@/lib/bus";
+import { Button } from '@/components/ui/button';
+import { ScanLine } from 'lucide-react';
 
 export const Route = createFileRoute("/_authenticated/operator")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Operator dashboard — Trip Agent" },
       { name: "description", content: "Manage bus trips, stops, prices and passenger bookings." },
       { property: "og:title", content: "Operator dashboard — Trip Agent" },
@@ -25,7 +29,8 @@ function Operator() {
     queryKey: ["op-me"],
     queryFn: async () => {
       const { data: u } = await supabase.auth.getUser();
-      const uid = u.user!.id;
+      if (!u.user) throw new Error('Please sign in');
+      const uid = u.user.id;
       const [{ data: m }, { data: roles }] = await Promise.all([
         supabase.from("operator_members").select("operator_id, operators(*)").eq("user_id", uid).maybeSingle(),
         supabase.from("user_roles").select("role").eq("user_id", uid),
@@ -51,6 +56,7 @@ function Operator() {
           {op && <p className={`text-sm ${op.approved ? "text-muted-foreground" : "font-bold text-destructive"}`}>{op.approved ? "Approved · trips are live" : "Waiting for approval — your trips won't show to travellers yet"}</p>}
         </div>
         <div className="flex gap-2">
+          {op && <Button asChild variant="outline"><Link to="/verify"><ScanLine className="size-4"/> Verify tickets</Link></Button>}
           {me.data?.isAdmin && <Link to="/admin" className="rounded-full border px-4 py-2 text-sm font-semibold">Owner dashboard</Link>}
           <button onClick={signOut} className="rounded-full border px-4 py-2 text-sm font-semibold">Sign out</button>
         </div>
@@ -164,7 +170,7 @@ function Dashboard({ operatorId }: { operatorId: string }) {
                         <td className="py-2">{b.passenger_name}<br /><span className="text-xs text-muted-foreground">{b.ticket_code} · {b.phone}</span></td>
                         <td>{b.seats}</td><td>{b.pickup?.name ?? "—"}</td>
                         <td>{b.payment_status === "paid" ? "✓" : "—"}</td>
-                        <td><input type="checkbox" aria-label="Boarded" checked={b.status === "boarded"} onChange={(e) => updBooking(b.id, { status: e.target.checked ? "boarded" : "booked" })} /></td>
+                        <td>{b.status === 'boarded' ? 'Boarded' : <Link to="/verify" className="underline">Verify QR</Link>}</td>
                       </tr>))}</tbody>
                   </table>
                 )}
@@ -189,7 +195,7 @@ function Dashboard({ operatorId }: { operatorId: string }) {
                   <option value="pending">Payment pending</option><option value="paid">Paid</option><option value="refunded">Refunded</option>
                 </select>
                 <select aria-label="Booking status" value={b.status} onChange={(e) => updBooking(b.id, { status: e.target.value })} className="rounded-xl border bg-background px-3 py-2 text-sm">
-                  <option value="booked">Booked</option><option value="boarded">Boarded</option><option value="no_show">No-show</option><option value="cancelled">Cancelled</option>
+                  <option value="booked">Booked</option>{b.status==='boarded' && <option value="boarded">Boarded</option>}<option value="no_show">No-show</option><option value="cancelled">Cancelled</option>
                 </select>
               </div>
             </article>

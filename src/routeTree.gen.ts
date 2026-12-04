@@ -19,6 +19,7 @@ import { Route as TrackRouteImport } from './routes/track'
 import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
 import { Route as AuthenticatedMyTripsRouteImport } from './routes/_authenticated/my-trips'
 import { Route as AuthenticatedOperatorRouteImport } from './routes/_authenticated/operator'
+import { Route as AuthenticatedVerifyRouteImport } from './routes/_authenticated/verify'
 import { Route as TicketCodeRouteImport } from './routes/ticket.$code'
 import { Route as TripIdRouteImport } from './routes/trip.$id'
 
@@ -71,6 +72,11 @@ const AuthenticatedOperatorRoute = AuthenticatedOperatorRouteImport.update({
   path: '/operator',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedVerifyRoute = AuthenticatedVerifyRouteImport.update({
+  id: '/verify',
+  path: '/verify',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const TicketCodeRoute = TicketCodeRouteImport.update({
   id: '/ticket/$code',
   path: '/ticket/$code',
@@ -92,6 +98,7 @@ export interface FileRoutesByFullPath {
   '/admin': typeof AuthenticatedAdminRoute
   '/my-trips': typeof AuthenticatedMyTripsRoute
   '/operator': typeof AuthenticatedOperatorRoute
+  '/verify': typeof AuthenticatedVerifyRoute
   '/ticket/$code': typeof TicketCodeRoute
   '/trip/$id': typeof TripIdRoute
 }
@@ -105,6 +112,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AuthenticatedAdminRoute
   '/my-trips': typeof AuthenticatedMyTripsRoute
   '/operator': typeof AuthenticatedOperatorRoute
+  '/verify': typeof AuthenticatedVerifyRoute
   '/ticket/$code': typeof TicketCodeRoute
   '/trip/$id': typeof TripIdRoute
 }
@@ -120,6 +128,7 @@ export interface FileRoutesById {
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
   '/_authenticated/my-trips': typeof AuthenticatedMyTripsRoute
   '/_authenticated/operator': typeof AuthenticatedOperatorRoute
+  '/_authenticated/verify': typeof AuthenticatedVerifyRoute
   '/ticket/$code': typeof TicketCodeRoute
   '/trip/$id': typeof TripIdRoute
 }
@@ -135,6 +144,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/my-trips'
     | '/operator'
+    | '/verify'
     | '/ticket/$code'
     | '/trip/$id'
   fileRoutesByTo: FileRoutesByTo
@@ -148,6 +158,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/my-trips'
     | '/operator'
+    | '/verify'
     | '/ticket/$code'
     | '/trip/$id'
   id:
@@ -162,6 +173,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin'
     | '/_authenticated/my-trips'
     | '/_authenticated/operator'
+    | '/_authenticated/verify'
     | '/ticket/$code'
     | '/trip/$id'
   fileRoutesById: FileRoutesById
@@ -250,6 +262,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOperatorRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/verify': {
+      id: '/_authenticated/verify'
+      path: '/verify'
+      fullPath: '/verify'
+      preLoaderRoute: typeof AuthenticatedVerifyRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/ticket/$code': {
       id: '/ticket/$code'
       path: '/ticket/$code'
@@ -271,12 +290,14 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRoute: typeof AuthenticatedAdminRoute
   AuthenticatedMyTripsRoute: typeof AuthenticatedMyTripsRoute
   AuthenticatedOperatorRoute: typeof AuthenticatedOperatorRoute
+  AuthenticatedVerifyRoute: typeof AuthenticatedVerifyRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRoute: AuthenticatedAdminRoute,
   AuthenticatedMyTripsRoute: AuthenticatedMyTripsRoute,
   AuthenticatedOperatorRoute: AuthenticatedOperatorRoute,
+  AuthenticatedVerifyRoute: AuthenticatedVerifyRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

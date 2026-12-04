@@ -7,6 +7,8 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Staff dashboard — Trip Agent" },
       { name: "description", content: "Review and update traveller bookings and inquiries." },
       { property: "og:title", content: "Staff dashboard — Trip Agent" },

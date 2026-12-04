@@ -5,6 +5,8 @@ import { BusSearch } from "@/components/bus-search";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Trip Agent — Book Bus Tickets Across Zambia" },
       { name: "description", content: "Compare intercity buses from Lusaka, Ndola, Kitwe, Livingstone and more. Pick your seat, choose your boarding point and pay with Mobile Money." },
       { property: "og:title", content: "Trip Agent — Bus tickets across Zambia" },

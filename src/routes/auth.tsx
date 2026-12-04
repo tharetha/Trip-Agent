@@ -12,6 +12,8 @@ export const Route = createFileRoute("/auth")({
   validateSearch: (s: Record<string, unknown>): { redirect: string } => ({ redirect: safePath(s["redirect"]) }),
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Sign in — Trip Agent" },
       { name: "description", content: "Sign in or create your Trip Agent account to book bus tickets and manage your trips." },
       { property: "og:title", content: "Sign in — Trip Agent" },

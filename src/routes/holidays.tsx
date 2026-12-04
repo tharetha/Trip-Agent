@@ -7,6 +7,8 @@ import falls from "@/assets/hero-falls.jpg";
 export const Route = createFileRoute("/holidays")({
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Holiday Packages from Zambia — Trip Agent" },
       { name: "description", content: "Safaris, Victoria Falls, Lake Kariba and beach holidays from Lusaka, all-inclusive and priced in Kwacha." },
       { property: "og:title", content: "Holiday Packages — Trip Agent" },

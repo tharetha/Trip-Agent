@@ -2,8 +2,14 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { day, kwacha, liveLabel, paymentLabel, time } from "@/lib/bus";
+import { useSession } from '@/hooks/use-session';
+import { Button } from '@/components/ui/button';
+import { DigitalTicket } from '@/components/digital-ticket';
+import { TripTracking } from '@/components/trip-tracking';
+import { useEffect } from 'react';
 
 export const Route = createFileRoute("/ticket/$code")({
+  validateSearch: (s: Record<string, unknown>): { tracking?: boolean } => ({ tracking: s['tracking'] === true || s['tracking'] === 'true' }),
   head: () => ({
     meta: [
       { title: "Your bus ticket — Trip Agent" },
@@ -11,6 +17,8 @@ export const Route = createFileRoute("/ticket/$code")({
       { property: "og:title", content: "Your bus ticket — Trip Agent" },
       { property: "og:description", content: "Ticket and live trip status." },
       { name: "robots", content: "noindex" },
+      { property: 'og:type', content: 'website' },
+      { name: 'twitter:card', content: 'summary' },
     ],
   }),
   component: Ticket,
@@ -18,26 +26,41 @@ export const Route = createFileRoute("/ticket/$code")({
 
 function Ticket() {
   const { code } = Route.useParams();
+  const { user, ready } = useSession();
+  const { tracking } = Route.useSearch();
   const q = useQuery({
-    queryKey: ["ticket", code],
+    queryKey: ["ticket", code, user?.id],
+    enabled: ready && !!user,
     refetchInterval: 60000,
     queryFn: async () => {
       const { data, error } = await supabase.rpc("get_ticket", { _code: code });
       if (error) throw error;
-      return data?.[0] ?? null;
+      const ticket = data?.[0];
+      if (!ticket) return null;
+      const { data: booking, error: detailError } = await supabase.from('bus_bookings').select('id,trip_id,passenger_tickets(*),trips(gps_latitude,gps_longitude,gps_updated_at,live_status,eta_at,delay_minutes,status)').eq('ticket_code', code.toUpperCase()).maybeSingle();
+      if (detailError) throw detailError;
+      const { data: updates, error: updateError } = booking ? await supabase.from('booking_activity').select('id,kind,message,created_at').eq('booking_id',booking.id).order('created_at',{ascending:false}).limit(20) : {data:[],error:null};
+      if (updateError) throw updateError;
+      return { ...ticket, booking, updates: updates ?? [] };
     },
   });
+  useEffect(()=>{if(tracking && q.data) document.getElementById('tracking')?.scrollIntoView({block:'start'});},[tracking,q.data]);
+  if (!ready) return <main className="mx-auto max-w-lg px-4 py-12">Loading…</main>;
+  if (!user) return <main className="mx-auto max-w-lg px-4 py-12"><h1 className="text-3xl">Your ticket is private</h1><p className="mt-3 text-muted-foreground">Sign in with the account used for this booking.</p><Button asChild className="mt-6"><Link to="/auth" search={{redirect:`/ticket/${code}`}}>Sign in to view ticket</Link></Button></main>;
   if (q.isLoading) return <main className="mx-auto max-w-lg px-4 py-12">Loading…</main>;
+  if (q.isError) return <main className="mx-auto max-w-lg px-4 py-12"><h1 className="text-2xl">Ticket could not be loaded</h1><Button className="mt-4" onClick={()=>q.refetch()}>Try again</Button></main>;
   const t = q.data;
   if (!t) return (
     <main className="mx-auto max-w-lg px-4 py-12 text-center">
-      <h1 className="text-2xl font-semibold">Ticket not found</h1>
+      <h1 className="text-2xl font-semibold">Ticket not found in your account</h1>
       <Link to="/track" className="mt-4 inline-block underline">Try another code</Link>
     </main>
   );
   const eta = new Date(new Date(t.eta_at).getTime() + t.delay_minutes * 60000).toISOString();
   return (
     <main className="mx-auto max-w-lg px-4 py-10">
+      <Button asChild variant="ghost" className="mb-4"><Link to="/my-trips">← My Trips</Link></Button>
+      <h1 className="mb-5 text-3xl">Your booking</h1>
       <div className="overflow-hidden rounded-2xl bg-card shadow-lg">
         <div className="bg-primary p-6 text-primary-foreground">
           <p className="text-xs uppercase opacity-80">Ticket code</p>
@@ -64,7 +87,9 @@ function Ticket() {
           <p className="text-xs text-muted-foreground">Show this code when boarding. Questions? Call {t.operator_name} on {t.operator_phone}.</p>
         </div>
       </div>
-      <button onClick={() => window.print()} className="mt-4 w-full rounded-xl border py-3 font-semibold">Print / save ticket</button>
+      {t.status === 'cancelled' || t.booking?.trips?.status === 'cancelled' ? <p className="mt-6 font-semibold text-destructive">Cancelled · Digital tickets are not valid.</p> : t.payment_status !== 'paid' ? <section className="mt-6 bg-secondary p-5"><h2 className="text-xl">Awaiting payment confirmation</h2><p className="mt-2 text-sm">Your seats are booked. QR tickets become available after the operator confirms payment{t.payment_method === 'cash' ? ' at boarding' : ''}.</p></section> : <div className="mt-6 space-y-4">{t.booking?.passenger_tickets.map(pt=><DigitalTicket key={pt.id} ticket={{reference:t.ticket_code,passenger:pt.passenger_name,seat:pt.seat_no,operator:t.operator_name,origin:t.origin,destination:t.destination,depart:t.depart_at,pickup:t.pickup ?? 'Main station',dropoff:t.dropoff ?? 'Main station',token:pt.verification_token,usedAt:pt.used_at}}/>)}</div>}
+      {t.booking?.trips && <TripTracking trip={t.booking.trips}/>}
+      <section className="mt-8 border-t pt-6"><h2 className="text-2xl">Booking updates</h2><p className="mt-2 text-xs text-muted-foreground">Updates appear here. Email and SMS delivery are not connected.</p>{t.updates.length===0 ? <p className="mt-4 text-sm text-muted-foreground">No new updates.</p> : <ul className="mt-4 space-y-4">{t.updates.map(u=><li key={u.id} className="border-l-2 border-primary pl-4"><p className="text-sm">{u.message}</p><p className="mt-1 text-xs text-muted-foreground">{day(u.created_at)} · {time(u.created_at)}</p></li>)}</ul>}</section>
     </main>
   );
 }

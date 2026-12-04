@@ -15,6 +15,8 @@ export const Route = createFileRoute("/buses")({
   }),
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Search buses — Trip Agent" },
       { name: "description", content: "Compare intercity bus departures, arrival times, prices and seats left across Zambia." },
       { property: "og:title", content: "Search buses — Trip Agent" },

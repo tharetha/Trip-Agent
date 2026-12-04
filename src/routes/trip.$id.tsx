@@ -15,6 +15,8 @@ export const Route = createFileRoute("/trip/$id")({
   },
   head: () => ({
     meta: [
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
       { title: "Book your bus seat — Trip Agent" },
       { name: "description", content: "Choose your pick-up and drop-off points, number of seats and payment method." },
       { property: "og:title", content: "Book your bus seat — Trip Agent" },
