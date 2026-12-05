@@ -43,6 +43,13 @@
       "when": 1796369153222,
       "tag": "0005_customer_digital_tickets",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796499708570,
+      "tag": "0006_restrict_ticket_mutation_privileges",
+      "breakpoints": true
     }
   ]
 }
