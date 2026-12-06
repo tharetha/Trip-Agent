@@ -62,7 +62,7 @@ export function SiteFooter() {
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 md:grid-cols-4">
         <div className="md:col-span-2">
           <p className="font-display text-2xl">Trip Agent<span className="text-accent">.</span></p>
-          <p className="mt-2 max-w-sm text-sm opacity-80">Zambia's home for intercity bus tickets. Pay in Kwacha via Mobile Money or card.</p>
+          <p className="mt-2 max-w-sm text-sm opacity-80">Zambia's home for intercity bus tickets. Pay in Kwacha via Mobile Money or cash at boarding.</p>
         </div>
         <div className="text-sm opacity-90">
           <p className="mb-2 font-bold">Explore</p>

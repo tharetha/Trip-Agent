@@ -12,4 +12,8 @@ describe('private customer travel rules',()=>{
  it('never displays a missing GPS feed as live',()=>expect(gpsIsFresh(null,now)).toBe(false));
  it('rejects stale GPS telemetry',()=>expect(gpsIsFresh('2026-12-04T09:54:59Z',now)).toBe(false));
  it('accepts fresh telemetry',()=>expect(gpsIsFresh('2026-12-04T09:59:00Z',now)).toBe(true));
+ it('accepts telemetry exactly five minutes old',()=>expect(gpsIsFresh('2026-12-04T09:55:00Z',now)).toBe(true));
+ it('rejects telemetry just beyond five minutes',()=>expect(gpsIsFresh('2026-12-04T09:54:59.999Z',now)).toBe(false));
+ it('rejects future-dated telemetry',()=>expect(gpsIsFresh('2026-12-04T10:00:00.001Z',now)).toBe(false));
+ it('rejects invalid timestamps',()=>expect(gpsIsFresh('invalid',now)).toBe(false));
 });

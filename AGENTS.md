@@ -13,5 +13,7 @@
 - Seat choices live in trip search parameters so sign-in can return travellers to their selected seats; selected seats are not held until confirmation.
 - Customer history uses authenticated server functions plus owner-scoped RLS; ticket-code lookup requires ownership or assigned operator membership to prevent reference-based disclosure.
 - Payment-triggered per-seat tickets and boarding are database transactions; QR payloads contain only random bearer tokens and boarding locks prevent reuse, including legacy boarding paths.
+- New payment confirmations record an actor, timestamp and source in a database trigger; gateway handlers must verify settlement before privileged writes, because the source marker alone is not provider evidence.
+- Boarding verification locks the trip/token inputs while a check is pending and stops the camera before manual requests, preventing mismatched scan results.
 - Customer booking activity is an in-app event history, not an email queue; external notification delivery remains disabled until a sender/provider is connected.
 - GPS displays require real coordinates updated within five minutes; the operator-authenticated GPS adapter never synthesizes location or GPS-derived ETA.

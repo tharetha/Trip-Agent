@@ -130,6 +130,9 @@ export type Database = {
           dropoff_stop_id: string | null
           id: string
           passenger_name: string
+          payment_confirmation_source: string | null
+          payment_confirmed_at: string | null
+          payment_confirmed_by: string | null
           payment_method: string
           payment_ref: string | null
           payment_status: string
@@ -149,6 +152,9 @@ export type Database = {
           dropoff_stop_id?: string | null
           id?: string
           passenger_name: string
+          payment_confirmation_source?: string | null
+          payment_confirmed_at?: string | null
+          payment_confirmed_by?: string | null
           payment_method: string
           payment_ref?: string | null
           payment_status?: string
@@ -167,6 +173,9 @@ export type Database = {
           dropoff_stop_id?: string | null
           id?: string
           passenger_name?: string
+          payment_confirmation_source?: string | null
+          payment_confirmed_at?: string | null
+          payment_confirmed_by?: string | null
           payment_method?: string
           payment_ref?: string | null
           payment_status?: string
