@@ -1,0 +1,1188 @@
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowRight,
+  BusFront,
+  CalendarDays,
+  Compass,
+  LogOut,
+  MapPin,
+  Repeat,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Star,
+  Ticket,
+  User,
+  UserCheck,
+} from "lucide-react";
+import { toast } from "sonner";
+import heroFalls from "@/assets/hero-falls.jpg";
+import { AuthPanel } from "@shared/components/AuthPanel";
+import { DigitalTicket } from "@shared/components/DigitalTicket";
+import { ProfilePanel } from "@shared/components/ProfilePanel";
+import { SeatMap } from "@shared/components/SeatMap";
+import { TripTracking } from "@shared/components/TripTracking";
+import { useSession } from "@shared/hooks/use-session";
+import {
+  CITIES,
+  PAYMENT_METHODS,
+  day,
+  duration,
+  formatSeatCode,
+  kwacha,
+  liveLabel,
+  paymentLabel,
+  seatTierForSeatNo,
+  time,
+} from "@shared/lib/bus";
+import { tripGroup, type TripGroup } from "@shared/lib/customer-trips";
+import { toggleSeat } from "@shared/lib/seat-selection";
+import { authService } from "@shared/services/auth.service";
+import { bookingsService } from "@shared/services/bookings.service";
+import { tripsService, type SearchTrip } from "@shared/services/trips.service";
+
+type UserTab = "explore" | "trips" | "track" | "account";
+
+const POPULAR_ROUTES = [
+  ["Lusaka", "Livingstone", "6h 30m"],
+  ["Lusaka", "Kitwe", "5h"],
+  ["Ndola", "Lusaka", "4h 30m"],
+  ["Lusaka", "Chipata", "7h"],
+] as const;
+
+export function App() {
+  const { user } = useSession();
+  const qc = useQueryClient();
+  const [tab, setTab] = useState<UserTab>("explore");
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [selectedReturnId, setSelectedReturnId] = useState<string | null>(null);
+  const [selectedTicketCode, setSelectedTicketCode] = useState<string | null>(null);
+
+  const firstName = user?.fullName?.trim().split(/\s+/)[0] || "";
+
+  async function signOut() {
+    await qc.cancelQueries();
+    qc.clear();
+    await authService.logout();
+    setTab("explore");
+    toast.success("Signed out");
+  }
+
+  return (
+    <div className="mx-auto flex min-h-screen max-w-md flex-col bg-background pb-20">
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b bg-background/95 px-4 py-3 backdrop-blur">
+        <div>
+          <p className="font-display text-2xl font-semibold text-primary">
+            Trip Agent<span className="text-accent">.</span>
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            {user ? `Hi, ${firstName || "Traveller"}` : "Guest browsing mode"}
+          </p>
+        </div>
+        {user ? (
+          <button
+            type="button"
+            onClick={signOut}
+            className="inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-semibold"
+          >
+            <LogOut className="size-3.5" /> Sign out
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setTab("account")}
+            className="rounded-full bg-primary px-4 py-1.5 text-xs font-bold text-primary-foreground"
+          >
+            Sign in
+          </button>
+        )}
+      </header>
+
+      <main className="flex-1 px-4 py-4">
+        {tab === "explore" && (
+          <ExploreTab
+            selectedTripId={selectedTripId}
+            selectedReturnId={selectedReturnId}
+            onSelectTrip={(id, retId) => {
+              setSelectedTripId(id);
+              setSelectedReturnId(retId ?? null);
+            }}
+            onBooked={(code) => {
+              setSelectedTripId(null);
+              setSelectedReturnId(null);
+              setSelectedTicketCode(code);
+              setTab("trips");
+            }}
+            onRequireAuth={() => setTab("account")}
+            onOpenTrips={() => setTab("trips")}
+            onOpenTrack={() => setTab("track")}
+          />
+        )}
+
+        {tab === "trips" && (
+          <MyTripsTab
+            selectedCode={selectedTicketCode}
+            onSelectCode={setSelectedTicketCode}
+            onNeedAuth={() => setTab("account")}
+            onFindBuses={() => setTab("explore")}
+          />
+        )}
+
+        {tab === "track" && (
+          <TrackTicketTab
+            onOpenTicket={(code) => {
+              setSelectedTicketCode(code);
+              setTab("trips");
+            }}
+            onNeedAuth={() => setTab("account")}
+          />
+        )}
+
+        {tab === "account" && (
+          <AccountTab
+            onAuthenticated={() => {
+              if (selectedTripId) setTab("explore");
+              else setTab("trips");
+            }}
+            onOpenTrips={() => setTab("trips")}
+            onOpenTrack={() => setTab("track")}
+          />
+        )}
+      </main>
+
+      <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-md -translate-x-1/2 border-t bg-card px-2 py-1.5">
+        <NavTab
+          active={tab === "explore"}
+          onClick={() => setTab("explore")}
+          icon={<Compass className="size-4" />}
+          label="Buses"
+        />
+        <NavTab
+          active={tab === "trips"}
+          onClick={() => setTab("trips")}
+          icon={<Ticket className="size-4" />}
+          label="My Trips"
+        />
+        <NavTab
+          active={tab === "track"}
+          onClick={() => setTab("track")}
+          icon={<Search className="size-4" />}
+          label="Track"
+        />
+        <NavTab
+          active={tab === "account"}
+          onClick={() => setTab("account")}
+          icon={<User className="size-4" />}
+          label="Account"
+        />
+      </nav>
+    </div>
+  );
+}
+
+function NavTab({
+  active,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold ${
+        active ? "text-primary" : "text-muted-foreground"
+      }`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function ExploreTab({
+  selectedTripId,
+  selectedReturnId,
+  onSelectTrip,
+  onBooked,
+  onRequireAuth,
+  onOpenTrips,
+  onOpenTrack,
+}: {
+  selectedTripId: string | null;
+  selectedReturnId: string | null;
+  onSelectTrip: (id: string | null, returnId?: string | null) => void;
+  onBooked: (code: string) => void;
+  onRequireAuth: () => void;
+  onOpenTrips: () => void;
+  onOpenTrack: () => void;
+}) {
+  const { user } = useSession();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [date, setDate] = useState("");
+  const [roundTrip, setRoundTrip] = useState(false);
+  const [returnDate, setReturnDate] = useState("");
+  const [pairedReturnId, setPairedReturnId] = useState("");
+  const [seats, setSeats] = useState<number[]>([]);
+  const [returnSeats, setReturnSeats] = useState<number[]>([]);
+  const [pickupSeq, setPickupSeq] = useState<number | undefined>(undefined);
+  const [dropoffSeq, setDropoffSeq] = useState<number | undefined>(undefined);
+  const [passengerMap, setPassengerMap] = useState<Record<number, { name: string }>>({});
+  const [method, setMethod] = useState("airtel");
+  const [busy, setBusy] = useState(false);
+
+  const searchQ = useQuery({
+    queryKey: ["user-search", from, to, date],
+    queryFn: () => tripsService.search({ from, to, date }),
+  });
+
+  const returnSearchQ = useQuery({
+    queryKey: ["user-return-search", to, from, returnDate],
+    enabled: roundTrip && Boolean(returnDate),
+    queryFn: () => tripsService.search({ from: to, to: from, date: returnDate }),
+  });
+
+  const detailQ = useQuery({
+    queryKey: ["user-trip", selectedTripId, pickupSeq ?? 0, dropoffSeq ?? 0],
+    enabled: Boolean(selectedTripId),
+    refetchInterval: 15_000,
+    queryFn: () => tripsService.getDetails(selectedTripId!, pickupSeq, dropoffSeq),
+  });
+
+  const quoteQ = useQuery({
+    queryKey: ["user-trip-quote", selectedTripId, pickupSeq ?? 0, dropoffSeq ?? 0],
+    enabled: Boolean(selectedTripId && detailQ.data?.trip),
+    refetchInterval: 15_000,
+    queryFn: () => tripsService.getQuote(selectedTripId!, pickupSeq, dropoffSeq),
+  });
+
+  const returnDetailQ = useQuery({
+    queryKey: ["user-trip", selectedReturnId],
+    enabled: Boolean(selectedReturnId),
+    refetchInterval: 15_000,
+    queryFn: () => tripsService.getDetails(selectedReturnId!),
+  });
+
+  if (selectedTripId && detailQ.data?.trip) {
+    const t = detailQ.data.trip;
+    const rt = returnDetailQ.data?.trip;
+    const orderedStops = [...detailQ.data.stops].sort(
+      (a, b) => (a.stop_sequence ?? 999) - (b.stop_sequence ?? 999),
+    );
+    const isEnroute = t.service_mode === "enroute_segmented" && orderedStops.length >= 2;
+    const minSeq = orderedStops[0]?.stop_sequence ?? 1;
+    const maxSeq = orderedStops[orderedStops.length - 1]?.stop_sequence ?? 2;
+    const activePickupSeq = isEnroute ? (pickupSeq ?? minSeq) : minSeq;
+    const activeDropoffSeq = isEnroute ? Math.max(activePickupSeq + 1, dropoffSeq ?? maxSeq) : maxSeq;
+
+    const pickups = orderedStops.filter((s) => (s.allow_pickup ?? s.kind === "pickup") && (s.stop_sequence ?? 1) < maxSeq);
+    const drops = orderedStops.filter((s) => (s.allow_dropoff ?? s.kind === "dropoff") && (s.stop_sequence ?? 2) > activePickupSeq);
+
+    const activeTaken = quoteQ.data?.takenSeats ?? detailQ.data.taken;
+    const effectiveBasePrice = quoteQ.data?.basePriceZmw ?? Number(t.price);
+    const effectiveSeatConfig = quoteQ.data
+      ? {
+          ...t.seat_config,
+          tiers: (t.seat_config?.tiers ?? []).map((tier) => ({
+            ...tier,
+            price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? tier.price,
+          })),
+        }
+      : t.seat_config;
+
+    const outboundTotal = seats.reduce(
+      (sum, s) => sum + seatTierForSeatNo(s, effectiveBasePrice, effectiveSeatConfig).price,
+      0,
+    );
+    const returnTotal = rt
+      ? returnSeats.reduce(
+          (sum, s) => sum + seatTierForSeatNo(s, Number(rt.price), rt.seat_config).price,
+          0,
+        )
+      : 0;
+    const total = outboundTotal + returnTotal;
+
+    return (
+      <section className="space-y-4">
+        <button
+          type="button"
+          onClick={() => {
+            onSelectTrip(null, null);
+            setSeats([]);
+            setReturnSeats([]);
+            setPickupSeq(undefined);
+            setDropoffSeq(undefined);
+          }}
+          className="text-xs font-semibold text-primary underline"
+        >
+          ← Back to buses
+        </button>
+
+        <div className="rounded-2xl border bg-card p-4 shadow-sm">
+          <p className="text-xs text-muted-foreground">
+            {t.operators?.name} · {t.bus_type} · {isEnroute ? "Enroute Bus" : "Direct Express"}
+          </p>
+          <h1 className="text-xl font-semibold">
+            {t.origin} → {t.destination}
+          </h1>
+          <p className="text-xs text-muted-foreground">
+            {day(t.depart_at)} · {time(t.depart_at)} → {time(t.eta_at)} ({duration(t.depart_at, t.eta_at)})
+          </p>
+          {t.amenities?.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {t.amenities.map((a) => (
+                <span key={a} className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium">
+                  {a}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {isEnroute && (
+          <div className="space-y-2 rounded-xl border bg-card p-3 text-xs">
+            <p className="font-bold uppercase text-muted-foreground">Your boarding &amp; drop-off stops</p>
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={activePickupSeq}
+                onChange={(e) => {
+                  const nextP = Number(e.target.value);
+                  setPickupSeq(nextP);
+                  if (activeDropoffSeq <= nextP) {
+                    const nextD = orderedStops.find(
+                      (s) => (s.stop_sequence ?? 0) > nextP && (s.allow_dropoff ?? true),
+                    )?.stop_sequence;
+                    setDropoffSeq(nextD ?? maxSeq);
+                  }
+                  setSeats([]);
+                }}
+                className="input"
+              >
+                {pickups.map((p) => (
+                  <option key={p.id} value={p.stop_sequence ?? 1}>
+                    From: #{p.stop_sequence ?? 1} {p.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={activeDropoffSeq}
+                onChange={(e) => {
+                  setDropoffSeq(Number(e.target.value));
+                  setSeats([]);
+                }}
+                className="input"
+              >
+                {drops.map((d) => (
+                  <option key={d.id} value={d.stop_sequence ?? maxSeq}>
+                    To: #{d.stop_sequence ?? maxSeq} {d.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Fare for {quoteQ.data?.pickupStopName ?? t.origin} → {quoteQ.data?.dropoffStopName ?? t.destination}:{" "}
+              <strong>{kwacha(effectiveBasePrice)}</strong> · {quoteQ.data?.seatsLeft ?? detailQ.data.left} seats available
+            </p>
+          </div>
+        )}
+
+        <div>
+          <h2 className="mb-2 text-base font-semibold">Select outbound seats</h2>
+          <SeatMap
+            seatsTotal={t.seats_total}
+            basePrice={effectiveBasePrice}
+            seatConfig={effectiveSeatConfig}
+            taken={activeTaken}
+            selected={seats}
+            onToggle={(n) => setSeats(toggleSeat(seats, n, activeTaken))}
+          />
+        </div>
+
+        {rt && returnDetailQ.data && (
+          <div className="border-t pt-4">
+            <h2 className="mb-2 text-base font-semibold">
+              Select return seats: {rt.origin} → {rt.destination}
+            </h2>
+            <SeatMap
+              seatsTotal={rt.seats_total}
+              basePrice={Number(rt.price)}
+              seatConfig={rt.seat_config}
+              taken={returnDetailQ.data.taken}
+              selected={returnSeats}
+              onToggle={(n) => setReturnSeats(toggleSeat(returnSeats, n, returnDetailQ.data!.taken))}
+            />
+          </div>
+        )}
+
+        <form
+          className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!user) {
+              toast.info("Sign in to finish booking (your selected seats stay kept).");
+              onRequireAuth();
+              return;
+            }
+            const f = new FormData(e.currentTarget);
+            const leadName = String(f.get("name")).trim();
+            const leadPhone = String(f.get("phone")).trim();
+            setBusy(true);
+            try {
+              const res = await bookingsService.bookItinerary({
+                outbound: {
+                  tripId: t.id,
+                  passengerName: leadName,
+                  phone: leadPhone,
+                  seats,
+                  passengers: seats.map((seatNo) => ({
+                    seatNo,
+                    name: passengerMap[seatNo]?.name.trim() || leadName,
+                    phone: leadPhone,
+                  })),
+                  pickupStopId:
+                    orderedStops.find((s) => s.stop_sequence === activePickupSeq)?.id ??
+                    (String(f.get("pickup") || "") || null),
+                  dropoffStopId:
+                    orderedStops.find((s) => s.stop_sequence === activeDropoffSeq)?.id ??
+                    (String(f.get("dropoff") || "") || null),
+                  pickupStopSequence: activePickupSeq,
+                  dropoffStopSequence: activeDropoffSeq,
+                  paymentMethod: method,
+                  paymentRef: String(f.get("ref") ?? ""),
+                },
+                ...(rt && returnSeats.length > 0
+                  ? {
+                      returnTrip: {
+                        tripId: rt.id,
+                        passengerName: leadName,
+                        phone: leadPhone,
+                        seats: returnSeats,
+                        passengers: returnSeats.map((seatNo) => ({
+                          seatNo,
+                          name: leadName,
+                          phone: leadPhone,
+                        })),
+                        pickupStopId: null,
+                        dropoffStopId: null,
+                        paymentMethod: method,
+                        paymentRef: String(f.get("ref") ?? ""),
+                      },
+                    }
+                  : {}),
+              });
+              setSeats([]);
+              setReturnSeats([]);
+              toast.success(
+                res.returnTicketCode
+                  ? `Booked! Return ref: ${res.returnTicketCode}`
+                  : "Booking confirmed!",
+              );
+              onBooked(res.ticketCode);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : "Booking failed");
+              await detailQ.refetch();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <p className="text-sm font-bold">
+            Seats: {seats.map((n) => formatSeatCode(n, t.seat_config)).join(", ") || "None"} ·{" "}
+            {kwacha(total)}
+          </p>
+          <input name="name" required placeholder="Lead passenger full name" className="input" />
+          <input name="phone" required minLength={9} type="tel" placeholder="Phone (097...)" className="input" />
+
+          {seats.length > 1 && (
+            <div className="space-y-1.5 rounded-xl border bg-background p-2.5">
+              <p className="text-[11px] font-bold uppercase text-muted-foreground">
+                Co-passenger names (optional)
+              </p>
+              {seats.map((sNo) => {
+                const code = formatSeatCode(sNo, t.seat_config);
+                return (
+                  <input
+                    key={sNo}
+                    value={passengerMap[sNo]?.name ?? ""}
+                    onChange={(e) =>
+                      setPassengerMap((prev) => ({ ...prev, [sNo]: { name: e.target.value } }))
+                    }
+                    placeholder={`Passenger for seat ${code}`}
+                    className="w-full rounded-lg border bg-card px-2.5 py-1.5 text-xs"
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          {!isEnroute && pickups.length > 0 && (
+            <select name="pickup" required className="input">
+              <option value="">Choose pick-up point</option>
+              {pickups.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {!isEnroute && drops.length > 0 && (
+            <select name="dropoff" required className="input">
+              <option value="">Choose drop-off point</option>
+              {drops.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            {PAYMENT_METHODS.map((m) => (
+              <button
+                key={m.value}
+                type="button"
+                onClick={() => setMethod(m.value)}
+                className={`rounded-xl border px-2 py-2 text-xs font-semibold ${
+                  method === m.value ? "border-accent bg-accent/10" : ""
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          {method !== "cash" && (
+            <>
+              <p className="text-[11px] text-muted-foreground">
+                Send {kwacha(total)} to {t.operators?.phone}. Seats are held for 15 min pending
+                confirmation.
+              </p>
+              <input name="ref" required placeholder="Mobile Money transaction ID" className="input" />
+            </>
+          )}
+          <button
+            disabled={busy || seats.length === 0 || Boolean(rt && returnSeats.length === 0)}
+            className="w-full rounded-xl bg-primary py-3 text-sm font-bold text-primary-foreground disabled:opacity-50"
+          >
+            {!user ? "Sign in to confirm booking" : busy ? "Booking…" : `Confirm (${kwacha(total)})`}
+          </button>
+        </form>
+      </section>
+    );
+  }
+
+  const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lusaka" });
+  const tomorrowIso = new Date(Date.now() + 86400_000).toLocaleDateString("en-CA", {
+    timeZone: "Africa/Lusaka",
+  });
+
+  return (
+    <section className="space-y-5">
+      {/* Scrollable Victoria Falls Hero Backdrop */}
+      <div className="relative -mx-4 -mt-4 overflow-hidden">
+        <img
+          src={heroFalls}
+          alt="Victoria Falls intercity travel across Zambia"
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+        <div className="absolute inset-0 bg-hero-overlay" />
+        <div className="relative px-5 pb-14 pt-6 text-primary-foreground">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-card/90 px-3 py-1 text-[11px] font-bold text-primary">
+            <BusFront className="size-3.5" /> Intercity buses across Zambia
+          </span>
+          <h1 className="mt-3 text-2xl font-semibold leading-tight">
+            Book intercity buses across Zambia.
+          </h1>
+          <p className="mt-1.5 text-xs text-primary-foreground/90">
+            Compare operators, pick your exact seat, and pay with Airtel Money, MTN MoMo, Zamtel
+            Kwacha, or cash at boarding.
+          </p>
+        </div>
+      </div>
+
+      {/* Floating Search Card */}
+      <div className="relative z-10 -mt-10 space-y-2.5 rounded-2xl border bg-card p-4 shadow-md">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex gap-1.5 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => {
+                setRoundTrip(false);
+                setReturnDate("");
+                setPairedReturnId("");
+              }}
+              className={`rounded-full px-3 py-1 ${
+                !roundTrip ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+              }`}
+            >
+              One-way
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoundTrip(true)}
+              className={`rounded-full px-3 py-1 ${
+                roundTrip ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+              }`}
+            >
+              Round-trip
+            </button>
+          </div>
+          <div className="flex gap-1.5 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setDate(date === todayIso ? "" : todayIso)}
+              className={`rounded-full border px-2.5 py-0.5 ${
+                date === todayIso ? "border-accent bg-accent/10 text-accent" : "text-muted-foreground"
+              }`}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onClick={() => setDate(date === tomorrowIso ? "" : tomorrowIso)}
+              className={`rounded-full border px-2.5 py-0.5 ${
+                date === tomorrowIso ? "border-accent bg-accent/10 text-accent" : "text-muted-foreground"
+              }`}
+            >
+              Tomorrow
+            </button>
+          </div>
+        </div>
+
+        <datalist id="user-cities">
+          {CITIES.map((c) => (
+            <option key={c} value={c} />
+          ))}
+        </datalist>
+        <input
+          list="user-cities"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+          placeholder="Leaving from"
+          className="input"
+        />
+        <input
+          list="user-cities"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+          placeholder="Going to"
+          className="input"
+        />
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="input" />
+        {roundTrip && (
+          <input
+            type="date"
+            value={returnDate}
+            onChange={(e) => setReturnDate(e.target.value)}
+            placeholder="Return date"
+            className="input"
+          />
+        )}
+      </div>
+
+      {/* Quick Explore Shortcuts */}
+      <div className="grid grid-cols-2 gap-2 text-xs">
+        <button
+          type="button"
+          onClick={onOpenTrips}
+          className="flex items-center gap-2 rounded-xl border bg-card p-3 text-left font-semibold"
+        >
+          <Ticket className="size-4 text-primary" />
+          <span>My Offline QR Passes</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenTrack}
+          className="flex items-center gap-2 rounded-xl border bg-card p-3 text-left font-semibold"
+        >
+          <MapPin className="size-4 text-accent" />
+          <span>Track Live Bus GPS</span>
+        </button>
+      </div>
+
+      {/* Shifting-Color Animated Trip Agent System Explainer */}
+      <TripAgentSpotlight />
+
+      {!from && !to && (
+        <div className="space-y-2">
+          <p className="text-xs font-bold uppercase text-muted-foreground">Popular routes</p>
+          <div className="grid grid-cols-2 gap-2">
+            {POPULAR_ROUTES.map(([a, b, dur]) => (
+              <button
+                key={a + b}
+                type="button"
+                onClick={() => {
+                  setFrom(a);
+                  setTo(b);
+                }}
+                className="rounded-xl border bg-card p-3 text-left text-xs transition hover:border-accent"
+              >
+                <p className="font-bold">
+                  {a} → {b}
+                </p>
+                <p className="text-muted-foreground">~{dur}</p>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {roundTrip && returnDate && (returnSearchQ.data ?? []).length > 0 && (
+        <select
+          value={pairedReturnId}
+          onChange={(e) => setPairedReturnId(e.target.value)}
+          className="input"
+        >
+          <option value="">Optional: pair a return departure</option>
+          {(returnSearchQ.data ?? []).map((rt) => (
+            <option key={rt.id} value={rt.id}>
+              {rt.operator_name} · {time(rt.depart_at)} · {kwacha(rt.price)}
+            </option>
+          ))}
+        </select>
+      )}
+
+      <div className="space-y-3">
+        {(searchQ.data ?? []).map((t: SearchTrip) => (
+          <article key={t.id} className="rounded-2xl border bg-card p-4 shadow-sm">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-display text-base font-semibold">{t.operator_name}</span>
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-bold">
+                {t.bus_type}
+              </span>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold">
+                {t.service_mode === "enroute_segmented"
+                  ? `Enroute · ${t.stops_count ?? 2} stops`
+                  : "Direct Express"}
+              </span>
+              {t.rating_avg !== null && (
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                  <Star className="size-3 fill-amber-500 text-amber-500" /> {t.rating_avg}
+                </span>
+              )}
+              {t.on_time_pct !== null && (
+                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                  <ShieldCheck className="size-3" /> {t.on_time_pct}%
+                </span>
+              )}
+            </div>
+            <div className="mt-2 flex items-center justify-between">
+              <div>
+                <p className="font-bold">
+                  {time(t.depart_at)} → {time(t.eta_at)}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {t.origin} → {t.destination} · {day(t.depart_at)}
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-lg font-bold text-accent">{kwacha(t.segment_price ?? t.price)}</p>
+                <p className="text-[11px] text-muted-foreground">{t.seats_left} left</p>
+              </div>
+            </div>
+            {t.matched_pickup_name &&
+              t.matched_dropoff_name &&
+              (t.matched_pickup_name !== t.origin || t.matched_dropoff_name !== t.destination) && (
+                <p className="mt-1 text-[11px] font-semibold text-primary">
+                  Segment: {t.matched_pickup_name} → {t.matched_dropoff_name}
+                </p>
+              )}
+            {t.amenities?.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1">
+                {t.amenities.map((a) => (
+                  <span key={a} className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                    {a}
+                  </span>
+                ))}
+              </div>
+            )}
+            {(t.driver_name || t.is_permanent) && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                {t.driver_name && (
+                  <span className="inline-flex items-center gap-1 rounded bg-secondary/70 px-1.5 py-0.5 font-medium text-foreground">
+                    <UserCheck className="size-3 text-primary" /> Driver: {t.driver_name}
+                  </span>
+                )}
+                {t.is_permanent && (
+                  <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+                    <Repeat className="size-3" /> Weekly route
+                  </span>
+                )}
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={t.seats_left <= 0}
+              onClick={() => {
+                setPickupSeq(t.matched_pickup_seq);
+                setDropoffSeq(t.matched_dropoff_seq);
+                setSeats([]);
+                onSelectTrip(t.id, pairedReturnId || null);
+              }}
+              className="mt-3 w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-primary-foreground disabled:opacity-50"
+            >
+              {t.seats_left <= 0 ? "Sold out" : "Select seats"}
+            </button>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MyTripsTab({
+  selectedCode,
+  onSelectCode,
+  onNeedAuth,
+  onFindBuses,
+}: {
+  selectedCode: string | null;
+  onSelectCode: (code: string | null) => void;
+  onNeedAuth: () => void;
+  onFindBuses: () => void;
+}) {
+  const { user } = useSession();
+  const qc = useQueryClient();
+  const [groupTab, setGroupTab] = useState<TripGroup>("upcoming");
+
+  const myQ = useQuery({
+    queryKey: ["user-my-trips", user?.id],
+    enabled: Boolean(user),
+    queryFn: () => bookingsService.getMyTrips(0),
+  });
+
+  const ticketQ = useQuery({
+    queryKey: ["user-ticket", selectedCode, user?.id],
+    enabled: Boolean(user && selectedCode),
+    refetchInterval: 30_000,
+    queryFn: () => bookingsService.getTicket(selectedCode!),
+  });
+
+  if (!user) {
+    return (
+      <div className="rounded-2xl border bg-card p-6 text-center">
+        <p className="font-semibold">Sign in to view your trips & offline tickets</p>
+        <button
+          type="button"
+          onClick={onNeedAuth}
+          className="mt-4 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground"
+        >
+          Sign in
+        </button>
+      </div>
+    );
+  }
+
+  if (selectedCode && ticketQ.data) {
+    const t = ticketQ.data;
+    return (
+      <section className="space-y-4">
+        <button
+          type="button"
+          onClick={() => onSelectCode(null)}
+          className="text-xs font-semibold text-primary underline"
+        >
+          ← Back to My Trips
+        </button>
+
+        <div className="overflow-hidden rounded-2xl bg-card shadow-sm border">
+          <div className="bg-primary p-4 text-primary-foreground">
+            <p className="text-[11px] uppercase opacity-80">Ticket code</p>
+            <p className="font-display text-3xl tracking-widest">{t.ticket_code}</p>
+            <p className="mt-1 text-xs opacity-90">
+              {t.operator_name} · {t.bus_type}
+            </p>
+          </div>
+          <div className="p-4 text-xs space-y-2">
+            <p className="font-semibold">
+              {t.origin} → {t.destination} · {liveLabel(t.live_status)}
+            </p>
+            <p className="text-muted-foreground">
+              {day(t.depart_at)} {time(t.depart_at)} · Seats{" "}
+              {t.seat_codes?.join(", ") || t.seat_numbers.join(", ")} ·{" "}
+              {paymentLabel(t.payment_method)} ({t.payment_status})
+            </p>
+          </div>
+        </div>
+
+        {t.payment_status === "paid" &&
+          t.status !== "cancelled" &&
+          t.booking?.passenger_tickets.map((pt) => (
+            <DigitalTicket
+              key={pt.id}
+              ticket={{
+                reference: t.ticket_code,
+                passenger: pt.passenger_name,
+                seat: pt.seat_no,
+                seatCode: pt.seat_code,
+                operator: t.operator_name,
+                origin: t.origin,
+                destination: t.destination,
+                depart: t.depart_at,
+                pickup: t.pickup ?? "Main station",
+                dropoff: t.dropoff ?? "Main station",
+                token: pt.verification_token,
+                usedAt: pt.used_at,
+              }}
+            />
+          ))}
+
+        {t.booking?.trips && <TripTracking trip={t.booking.trips} />}
+      </section>
+    );
+  }
+
+  const all = myQ.data ?? [];
+  const list = all.filter(
+    (b) =>
+      tripGroup(
+        b.status,
+        b.trips.status,
+        new Date(new Date(b.trips.eta_at).getTime() + b.trips.delay_minutes * 60000).toISOString(),
+        b.trips.live_status,
+      ) === groupTab,
+  );
+
+  return (
+    <section className="space-y-4">
+      <h1 className="text-2xl font-semibold">My Trips</h1>
+      <div className="flex gap-1.5 border-b pb-2 text-xs font-bold">
+        {(["upcoming", "completed", "cancelled"] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setGroupTab(k)}
+            className={`rounded-full px-3 py-1.5 capitalize ${
+              groupTab === k ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"
+            }`}
+          >
+            {k}
+          </button>
+        ))}
+      </div>
+
+      {list.length === 0 ? (
+        <div className="py-10 text-center text-sm text-muted-foreground">
+          <p>No {groupTab} trips.</p>
+          <button
+            type="button"
+            onClick={onFindBuses}
+            className="mt-3 inline-flex items-center gap-1 font-semibold text-primary underline"
+          >
+            Find buses <ArrowRight className="size-3.5" />
+          </button>
+        </div>
+      ) : (
+        list.map((b) => (
+          <article key={b.id} className="rounded-2xl border bg-card p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1 font-semibold">
+                <BusFront className="size-3.5" /> {b.trips.operators?.name}
+              </span>
+              <span>{b.payment_status}</span>
+            </div>
+            <p className="font-bold">
+              {b.trips.origin} → {b.trips.destination}
+            </p>
+            <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CalendarDays className="size-3.5" /> {day(b.trips.depart_at)}{" "}
+              {time(b.trips.depart_at)}
+            </p>
+            <p className="text-xs">
+              Seats <strong>{b.seat_codes?.join(", ") || b.seat_numbers.join(", ")}</strong> · Ref{" "}
+              <strong>{b.ticket_code}</strong> · {kwacha(b.total)}
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => onSelectCode(b.ticket_code)}
+                className="inline-flex items-center gap-1 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground"
+              >
+                <MapPin className="size-3.5" /> Ticket & Live Track
+              </button>
+              {groupTab === "completed" && !b.my_rating && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await bookingsService.rateBooking(b.id, { rating: 5, comment: "" });
+                    toast.success("Thanks for rating 5★!");
+                    qc.invalidateQueries({ queryKey: ["user-my-trips"] });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold"
+                >
+                  <Star className="size-3.5" /> Rate 5★
+                </button>
+              )}
+            </div>
+          </article>
+        ))
+      )}
+    </section>
+  );
+}
+
+function TrackTicketTab({
+  onOpenTicket,
+  onNeedAuth,
+}: {
+  onOpenTicket: (code: string) => void;
+  onNeedAuth: () => void;
+}) {
+  const { user } = useSession();
+  const [code, setCode] = useState("");
+
+  return (
+    <section className="space-y-4">
+      <h1 className="text-2xl font-semibold">Track your bus</h1>
+      <p className="text-sm text-muted-foreground">
+        Enter your ticket code to view live GPS location, ETA, and digital boarding QR.
+      </p>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!user) {
+            toast.info("Sign in with the booking account to view private tickets.");
+            onNeedAuth();
+            return;
+          }
+          onOpenTicket(code.trim().toUpperCase());
+        }}
+      >
+        <input
+          required
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          placeholder="e.g. 4F9A2C1B"
+          className="input uppercase"
+        />
+        <button className="rounded-xl bg-accent px-5 font-bold text-accent-foreground">
+          Track
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function AccountTab({
+  onAuthenticated,
+  onOpenTrips,
+  onOpenTrack,
+}: {
+  onAuthenticated: () => void;
+  onOpenTrips: () => void;
+  onOpenTrack: () => void;
+}) {
+  const { user } = useSession();
+  const qc = useQueryClient();
+
+  if (user) {
+    return (
+      <section className="space-y-4">
+        <div className="grid grid-cols-2 gap-2 text-xs">
+          <button
+            type="button"
+            onClick={onOpenTrips}
+            className="flex items-center gap-2 rounded-xl border bg-card p-3 font-semibold"
+          >
+            <Ticket className="size-4 text-primary" /> My Offline QR Trips
+          </button>
+          <button
+            type="button"
+            onClick={onOpenTrack}
+            className="flex items-center gap-2 rounded-xl border bg-card p-3 font-semibold"
+          >
+            <MapPin className="size-4 text-accent" /> Track Bus Ticket
+          </button>
+        </div>
+        <ProfilePanel
+          roleLabel="TRAVELLER"
+          subtitle="Keep your first name, phone number, email, and password up to date."
+          onUpdated={() => qc.invalidateQueries()}
+        />
+      </section>
+    );
+  }
+
+  return (
+    <AuthPanel
+      title="Your Trip Agent account"
+      subtitle="Sign in with phone or email to book seats and carry offline QR passes."
+      allowSignup
+      onAuthenticated={onAuthenticated}
+    />
+  );
+}
+
+const SPOTLIGHT_SLIDES = [
+  {
+    bg: "from-emerald-900 via-emerald-800 to-teal-700",
+    tag: "Seat Selection",
+    title: "Choose your exact seat on live coach maps",
+    body: "Green means available, red means booked — lock window or aisle seats in seconds with zero double-booking.",
+  },
+  {
+    bg: "from-amber-800 via-orange-700 to-amber-600",
+    tag: "Flexible Payments",
+    title: "Pay with Airtel Money, MTN MoMo, Zamtel or Cash",
+    body: "Reserve seamlessly online or pay on boarding at your chosen terminus across Zambia.",
+  },
+  {
+    bg: "from-teal-900 via-cyan-800 to-emerald-800",
+    tag: "Offline Ready",
+    title: "Carry encrypted QR tickets even without data",
+    body: "Every confirmed pass saves locally so conductors can scan your boarding QR right at the coach door.",
+  },
+  {
+    bg: "from-slate-900 via-emerald-900 to-teal-800",
+    tag: "Live GPS Tracking",
+    title: "Follow real driver GPS & ETA to your stop",
+    body: "See verified bus location updates directly on your trip pass before heading to the station.",
+  },
+] as const;
+
+function TripAgentSpotlight() {
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setIdx((i) => (i + 1) % SPOTLIGHT_SLIDES.length);
+    }, 4500);
+    return () => clearInterval(timer);
+  }, []);
+
+  const slide = SPOTLIGHT_SLIDES[idx] ?? SPOTLIGHT_SLIDES[0];
+
+  return (
+    <div
+      className={`rounded-2xl bg-gradient-to-br ${slide.bg} p-4 text-white shadow-sm transition-all duration-700`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide">
+          <Sparkles className="size-3" /> {slide.tag}
+        </span>
+        <div className="flex gap-1.5">
+          {SPOTLIGHT_SLIDES.map((s, i) => (
+            <button
+              key={s.tag}
+              type="button"
+              aria-label={`Show ${s.tag}`}
+              onClick={() => setIdx(i)}
+              className={`h-1.5 rounded-full transition-all ${
+                i === idx ? "w-5 bg-white" : "w-1.5 bg-white/40"
+              }`}
+            />
+          ))}
+        </div>
+      </div>
+      <p className="mt-2.5 font-display text-base font-semibold leading-snug">{slide.title}</p>
+      <p className="mt-1 text-xs text-white/90">{slide.body}</p>
+    </div>
+  );
+}

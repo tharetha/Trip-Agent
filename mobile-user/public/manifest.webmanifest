@@ -1,0 +1,9 @@
+{
+  "name": "Trip Agent",
+  "short_name": "Trip Agent",
+  "description": "Book intercity buses across Zambia with exact seat selection, live tracking and offline QR tickets.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8faf9",
+  "theme_color": "#264d3b"
+}
