@@ -52,6 +52,13 @@ export interface OperatorTrip {
   telemetry_altitude_m: number | null;
   status: string;
   live_status: string;
+  fms_status?: "UNASSIGNED" | "ASSIGNED" | "AT_DEPARTURE_STATION" | "EN_ROUTE" | "ARRIVED" | "CANCELLED";
+  station_arrived_at?: string | null;
+  start_odometer_km?: number | null;
+  end_odometer_km?: number | null;
+  actual_distance_km?: number | null;
+  odometer_variance_flagged?: boolean;
+  odometer_variance_pct?: number | null;
   delay_minutes: number;
   created_at: string;
   trip_stops: {
@@ -112,6 +119,20 @@ export interface OperatorStaffMember {
   created_at: string;
 }
 
+export interface ScheduleDayAssignment {
+  id?: string;
+  schedule_template_id: string;
+  day_of_week: number;
+  active: boolean;
+  driver_user_id: string | null;
+  driver_name?: string | null;
+  conductor_user_id: string | null;
+  conductor_name?: string | null;
+  vehicle_id: string | null;
+  bus_name: string | null;
+  bus_type: string | null;
+}
+
 export interface ScheduleTemplate {
   id: string;
   origin: string;
@@ -128,7 +149,115 @@ export interface ScheduleTemplate {
   conductor_user_id?: string | null;
   conductor_name?: string | null;
   is_permanent?: boolean;
+  active?: boolean;
+  published?: boolean;
+  service_mode?: "enroute_segmented" | "direct_express";
   days_of_week: number[];
+  day_assignments?: ScheduleDayAssignment[];
+}
+
+export type FleetVehicleStatus =
+  | "AVAILABLE"
+  | "ASSIGNED"
+  | "AT_DEPARTURE_STATION"
+  | "EN_ROUTE"
+  | "ARRIVED"
+  | "IN_MAINTENANCE";
+
+export interface FmsVehicle {
+  id: string;
+  operator_id: string;
+  registration_no: string;
+  fleet_name: string | null;
+  make_model: string | null;
+  year_of_manufacture: number | null;
+  bus_type: string;
+  seats_total: number;
+  seat_layout: string;
+  seat_config: SeatMapConfig;
+  amenities: string[];
+  fleet_status: FleetVehicleStatus;
+  current_odometer_km: number;
+  engine_hours: number;
+  service_interval_km: number;
+  last_service_odometer_km: number;
+  current_terminal_code: string | null;
+  insurance_expires_at: string | null;
+  fitness_expires_at: string | null;
+  vin_chassis: string | null;
+  notes: string | null;
+  active: boolean;
+  active_trip?: {
+    id: string;
+    origin: string;
+    destination: string;
+    depart_at: string;
+    eta_at: string;
+    fms_status: string;
+    delay_minutes: number;
+    driver_name: string | null;
+    conductor_name: string | null;
+  } | null;
+}
+
+export interface FmsVehicleAvailability extends FmsVehicle {
+  window_available: boolean;
+  window_conflict_kind: "maintenance" | "schedule" | "trip" | null;
+  window_conflict_reason: string | null;
+}
+
+export interface BulkVehiclePreviewRow {
+  rowIndex: number;
+  plate_number: string;
+  make_model: string;
+  year_of_manufacture: number | null;
+  seat_capacity: number;
+  seat_layout_code: string;
+  initial_odometer_km: number;
+  initial_engine_hours: number;
+  service_interval_km: number;
+  current_terminal_code: string | null;
+  notes: string | null;
+  valid: boolean;
+  errors: string[];
+}
+
+export interface MaintenanceRecord {
+  id: string;
+  operator_id: string;
+  vehicle_id: string;
+  registration_no?: string;
+  make_model?: string | null;
+  trip_id: string | null;
+  record_kind: "routine_service" | "breakdown" | "emergency_alert" | "inspection";
+  issue_category: string;
+  description: string | null;
+  cost_zmw: number;
+  odometer_km: number | null;
+  started_at: string;
+  resolved_at: string | null;
+  status: "open" | "in_progress" | "resolved";
+  reported_by_name?: string | null;
+}
+
+export interface WeeklyBusReportRow {
+  vehicle_id: string;
+  plate_number: string;
+  make_model: string | null;
+  seat_capacity: number;
+  total_km: number;
+  delta_vs_fleet_avg_km: number;
+  trips_completed: number;
+  driving_hours: number;
+  station_hours: number;
+  maintenance_downtime_hours: number;
+  tickets_sold: number;
+  capacity_offered: number;
+  load_factor_pct: number;
+  gross_revenue_zmw: number;
+  maintenance_cost_zmw: number;
+  net_unit_economics_zmw: number;
+  otp_pct: number | null;
 }
 
 export interface FleetBus {
@@ -250,7 +379,7 @@ export const operatorService = {
     seatLayout?: string;
     seatConfig?: SeatMapConfig;
     amenities?: string[];
-    driverUserId: string;
+    driverUserId?: string | null;
     conductorUserId?: string | null;
     scheduleMode?: "once" | "permanent";
     daysOfWeek?: number[];
@@ -269,7 +398,7 @@ export const operatorService = {
       toStopSequence: number;
       amountZmw: number;
     }[];
-  }): Promise<{ id: string; templateId?: string; routeId?: string; fareVersionId?: string; createdCount: number }> {
+  }): Promise<{ id?: string; templateId?: string; routeId?: string; fareVersionId?: string; createdCount: number }> {
     return apiFetch("/operator/trips", {
       method: "POST",
       body: JSON.stringify(input),
@@ -284,6 +413,9 @@ export const operatorService = {
       status?: string;
       driver_user_id?: string | null;
       conductor_user_id?: string | null;
+      vehicle_id?: string | null;
+      bus_name?: string | null;
+      bus_type?: string | null;
       distance_km?: number | null;
     },
   ): Promise<{ id: string }> {
@@ -378,7 +510,7 @@ export const operatorService = {
     busType: string;
     busName?: string | null;
     distanceKm?: number | null;
-    driverUserId: string;
+    driverUserId?: string | null;
     conductorUserId?: string | null;
     isPermanent?: boolean;
     seatLayout?: string;
@@ -391,6 +523,40 @@ export const operatorService = {
       method: "POST",
       body: JSON.stringify(input),
     });
+  },
+
+  updateTemplateDay(
+    templateId: string,
+    dayOfWeek: number,
+    input: {
+      active: boolean;
+      driverUserId: string | null;
+      conductorUserId: string | null;
+      vehicleId?: string | null;
+      busName?: string | null;
+      busType?: string | null;
+    },
+  ): Promise<{ ok: true; updatedFutureTrips: number }> {
+    return apiFetch<{ ok: true; updatedFutureTrips: number }>(
+      `/operator/templates/${encodeURIComponent(templateId)}/days/${dayOfWeek}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  activateTemplate(
+    templateId: string,
+    published: boolean,
+  ): Promise<{ ok: true; published: boolean; activatedTrips: number }> {
+    return apiFetch<{ ok: true; published: boolean; activatedTrips: number }>(
+      `/operator/templates/${encodeURIComponent(templateId)}/activate`,
+      {
+        method: "POST",
+        body: JSON.stringify({ published }),
+      },
+    );
   },
 
   generateFromTemplate(
@@ -450,5 +616,132 @@ export const operatorService = {
         body: JSON.stringify({ event }),
       },
     );
+  },
+
+  async listFmsVehicles(): Promise<FmsVehicle[]> {
+    const data = await apiFetch<{ vehicles: FmsVehicle[] }>("/operator/fms/vehicles");
+    return data.vehicles;
+  },
+
+  async listFmsVehiclesForWindow(params: {
+    dayOfWeek: number;
+    departTimeLocal: string;
+    durationMinutes: number;
+    excludeTemplateId?: string;
+  }): Promise<FmsVehicleAvailability[]> {
+    const qs = new URLSearchParams({
+      dayOfWeek: String(params.dayOfWeek),
+      departTimeLocal: params.departTimeLocal,
+      durationMinutes: String(params.durationMinutes),
+    });
+    if (params.excludeTemplateId) qs.set("excludeTemplateId", params.excludeTemplateId);
+    const data = await apiFetch<{ vehicles: FmsVehicleAvailability[] }>(
+      `/operator/fms/vehicles/availability?${qs.toString()}`,
+    );
+    return data.vehicles;
+  },
+
+  saveFmsVehicle(
+    input: {
+      id?: string;
+      plateNumber: string;
+      makeModel: string;
+      yearOfManufacture?: number | null;
+      seatCapacity: number;
+      seatLayoutCode: string;
+      busType: string;
+      initialOdometerKm: number;
+      initialEngineHours?: number;
+      serviceIntervalKm: number;
+      currentTerminalCode?: string | null;
+      insuranceExpiresAt?: string | null;
+      fitnessExpiresAt?: string | null;
+      vinChassis?: string | null;
+      notes?: string | null;
+    },
+  ): Promise<{ id: string }> {
+    return apiFetch<{ id: string }>("/operator/fms/vehicles", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  previewBulkVehicles(input: { fileName: string; base64Content: string }): Promise<{
+    rows: BulkVehiclePreviewRow[];
+    validCount: number;
+    errorCount: number;
+  }> {
+    return apiFetch("/operator/fms/vehicles/bulk-preview", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  commitBulkVehicles(rows: BulkVehiclePreviewRow[]): Promise<{ insertedCount: number }> {
+    return apiFetch("/operator/fms/vehicles/bulk-commit", {
+      method: "POST",
+      body: JSON.stringify({ rows }),
+    });
+  },
+
+  overrideVehicleStatus(
+    vehicleId: string,
+    input: { toStatus: FleetVehicleStatus; reasonCode: string; notes?: string },
+  ): Promise<{ ok: true }> {
+    return apiFetch(`/operator/fms/vehicles/${encodeURIComponent(vehicleId)}/override`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  swapTripBus(
+    tripId: string,
+    input: { newVehicleId: string; reasonCode: string; notes?: string },
+  ): Promise<{ ok: true; swappedToPlate: string }> {
+    return apiFetch(`/operator/fms/trips/${encodeURIComponent(tripId)}/swap-bus`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  async listMaintenanceRecords(vehicleId?: string): Promise<MaintenanceRecord[]> {
+    const qs = vehicleId ? `?vehicleId=${encodeURIComponent(vehicleId)}` : "";
+    const data = await apiFetch<{ records: MaintenanceRecord[] }>(`/operator/fms/maintenance${qs}`);
+    return data.records;
+  },
+
+  createMaintenanceRecord(input: {
+    vehicleId: string;
+    tripId?: string | null;
+    recordKind: "routine_service" | "breakdown" | "inspection";
+    issueCategory: string;
+    description?: string;
+    costZmw: number;
+    odometerKm?: number | null;
+    lockVehicleToMaintenance: boolean;
+  }): Promise<{ id: string }> {
+    return apiFetch("/operator/fms/maintenance", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  resolveMaintenanceRecord(
+    id: string,
+    input: { costZmw?: number; releaseVehicle: boolean; notes?: string },
+  ): Promise<{ ok: true }> {
+    return apiFetch(`/operator/fms/maintenance/${encodeURIComponent(id)}/resolve`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  async getWeeklyFleetReport(startDate: string): Promise<{
+    startDate: string;
+    endDate: string;
+    fleetAverageKm: number;
+    rows: WeeklyBusReportRow[];
+  }> {
+    return apiFetch(`/operator/fms/reports/weekly?startDate=${encodeURIComponent(startDate)}`);
   },
 };

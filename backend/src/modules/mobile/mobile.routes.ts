@@ -1,7 +1,21 @@
 import { Hono } from "hono";
 import { getRequiredAuth, requireAuth, type AppVariables } from "../../middleware/auth.js";
-import { driverTripIdParamSchema, telemetrySchema, tripStateSchema } from "./mobile.schemas.js";
-import { getDriverTrips, pushDriverTelemetry, setDriverTripState } from "./mobile.service.js";
+import {
+  driverTripIdParamSchema,
+  emergencyBreakdownSchema,
+  fmsSyncSchema,
+  fmsTransitionSchema,
+  telemetrySchema,
+  tripStateSchema,
+} from "./mobile.schemas.js";
+import {
+  getDriverTrips,
+  pushDriverTelemetry,
+  reportCrewEmergencyBreakdown,
+  runCrewFmsTransition,
+  setDriverTripState,
+  syncCrewFmsQueue,
+} from "./mobile.service.js";
 
 export const mobileRoutes = new Hono<{ Variables: AppVariables }>();
 
@@ -19,6 +33,29 @@ mobileRoutes.post("/driver/trips/:id/state", async (c) => {
   const { action } = tripStateSchema.parse(await c.req.json());
   const res = await setDriverTripState(auth.userId, id, action);
   return c.json(res, 200);
+});
+
+mobileRoutes.post("/driver/trips/:id/fms-transition", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = driverTripIdParamSchema.parse({ id: c.req.param("id") });
+  const body = fmsTransitionSchema.parse(await c.req.json());
+  const res = await runCrewFmsTransition(auth.userId, { tripId: id, ...body });
+  return c.json(res, 200);
+});
+
+mobileRoutes.post("/driver/fms-sync", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { transitions } = fmsSyncSchema.parse(await c.req.json());
+  const res = await syncCrewFmsQueue(auth.userId, transitions);
+  return c.json(res, 200);
+});
+
+mobileRoutes.post("/driver/trips/:id/breakdown", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = driverTripIdParamSchema.parse({ id: c.req.param("id") });
+  const body = emergencyBreakdownSchema.parse(await c.req.json());
+  const res = await reportCrewEmergencyBreakdown(auth.userId, id, body);
+  return c.json(res, 201);
 });
 
 mobileRoutes.post("/driver/trips/:id/telemetry", async (c) => {

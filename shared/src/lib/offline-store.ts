@@ -186,17 +186,17 @@ export async function removeSyncedOutbox(syncedKeys: { tokenHash: string; action
 
 export interface OfflineScanCheckResult {
   result:
-    | "valid"
-    | "boarded"
-    | "disembarked"
-    | "invalid"
-    | "cancelled"
-    | "unpaid"
-    | "already_used"
-    | "already_boarded"
-    | "already_disembarked"
-    | "not_yet_boarded"
-    | "expired";
+  | "valid"
+  | "boarded"
+  | "disembarked"
+  | "invalid"
+  | "cancelled"
+  | "unpaid"
+  | "already_used"
+  | "already_boarded"
+  | "already_disembarked"
+  | "not_yet_boarded"
+  | "expired";
   passenger?: string;
   seat?: number;
   seat_code?: string;
@@ -359,4 +359,34 @@ export async function verifyTokenAgainstOfflineManifest(
     result: "disembarked",
     boarding_status: "disembarked",
   };
+}
+
+export interface OutboxFmsTransition {
+  idempotencyKey: string;
+  tripId: string;
+  targetState: "AT_DEPARTURE_STATION" | "EN_ROUTE" | "ARRIVED";
+  deviceTimestamp: string;
+  startOdometerKm?: number;
+  endOdometerKm?: number;
+  tapLatitude?: number | null;
+  tapLongitude?: number | null;
+}
+
+export async function getOfflineFmsOutbox(): Promise<OutboxFmsTransition[]> {
+  return (await kvGet<OutboxFmsTransition[]>("fms-outbox")) ?? [];
+}
+
+export async function queueOfflineFmsTransition(item: OutboxFmsTransition): Promise<void> {
+  const existing = await getOfflineFmsOutbox();
+  if (existing.some((x) => x.idempotencyKey === item.idempotencyKey)) return;
+  await kvSet("fms-outbox", [...existing, item]);
+}
+
+export async function removeSyncedFmsOutbox(syncedKeys: string[]): Promise<void> {
+  const set = new Set(syncedKeys);
+  const existing = await getOfflineFmsOutbox();
+  await kvSet(
+    "fms-outbox",
+    existing.filter((x) => !set.has(x.idempotencyKey)),
+  );
 }

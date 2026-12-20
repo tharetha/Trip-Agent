@@ -99,7 +99,7 @@ export function startGeoTracking(
         .then((pos) => {
           if (!cancelled) onSample(toSample(pos.coords));
         })
-        .catch(() => {});
+        .catch(() => { });
     }, 15_000);
 
     return () => {
@@ -111,7 +111,7 @@ export function startGeoTracking(
 
   if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
     onError?.("Geolocation unavailable on this device.");
-    return () => {};
+    return () => { };
   }
 
   const watchId = navigator.geolocation.watchPosition(
@@ -127,7 +127,7 @@ export function startGeoTracking(
       (pos) => {
         if (!cancelled) onSample(toSample(pos.coords));
       },
-      () => {},
+      () => { },
       { enableHighAccuracy: true },
     );
   }, 15_000);
@@ -137,4 +137,27 @@ export function startGeoTracking(
     clearInterval(interval);
     navigator.geolocation.clearWatch(watchId);
   };
+}
+
+export async function captureSingleTapLocation(): Promise<{
+  latitude: number;
+  longitude: number;
+} | null> {
+  const capGeo = getCapGeo();
+  if (capGeo) {
+    try {
+      const pos = await capGeo.getCurrentPosition({ enableHighAccuracy: false, timeout: 4_000 });
+      return { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+    } catch {
+      return null;
+    }
+  }
+  if (typeof navigator === "undefined" || !("geolocation" in navigator)) return null;
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: 4_000, maximumAge: 60_000 },
+    );
+  });
 }

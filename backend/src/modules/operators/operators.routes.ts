@@ -2,50 +2,75 @@ import { Hono } from "hono";
 import { getRequiredAuth, requireAuth, type AppVariables } from "../../middleware/auth.js";
 import { NotFoundError } from "../../middleware/error-handler.js";
 import {
+  activateTemplateSchema,
   addStaffSchema,
+  bulkCommitSchema,
+  bulkFileSchema,
   createRouteSchema,
   createTemplateSchema,
   createTripSchema,
   createVehicleSchema,
   dashboardQuerySchema,
   dispatchMessageSchema,
+  fmsVehicleUpsertSchema,
   generateTemplateSchema,
   idParamSchema,
+  maintenanceCreateSchema,
+  maintenanceResolveSchema,
+  overrideVehicleStatusSchema,
   publishFareVersionSchema,
   reconciliationQuerySchema,
   registerOperatorSchema,
   seatBlockSchema,
   seatNoParamSchema,
+  swapTripBusSchema,
+  templateDayParamSchema,
   updateOperatorBookingSchema,
+  updateTemplateDaySchema,
   updateTripGpsSchema,
   updateTripSchema,
   userIdParamSchema,
+  vehicleAvailabilityQuerySchema,
+  weeklyReportQuerySchema,
 } from "./operators.schemas.js";
 import {
+  activateScheduleTemplate,
   addOperatorStaffMember,
   blockTripSeat,
+  commitBulkFmsPortal,
+  createMaintenanceRecordPortal,
   createOperatorRouteWithFares,
   createOperatorTrip,
   createScheduleTemplate,
   generateTripsFromTemplate,
+  getFmsVehiclesAvailabilityPortal,
+  getFmsVehiclesPortal,
   getOperatorDashboard,
   getOperatorFleet,
   getOperatorProfile,
   getOperatorRoutesList,
   getOperatorVehiclesList,
   getReconciliationLedger,
+  getWeeklyFleetReportPortal,
   listDispatchMessages,
+  listMaintenanceRecordsPortal,
   listOperatorStaff,
   listScheduleTemplates,
+  overrideFmsVehicleStatusPortal,
+  previewBulkFmsPortal,
   publishOperatorRouteFareVersion,
   registerOperator,
   registerOperatorVehicle,
   removeOperatorStaffMember,
+  resolveMaintenanceRecordPortal,
   sendDispatchMessage,
+  swapTripBusPortal,
   unblockTripSeat,
   updateOperatorBooking,
   updateOperatorTrip,
+  updateScheduleTemplateDayAssignment,
   updateTripGps,
+  upsertFmsVehiclePortal,
 } from "./operators.service.js";
 import {
   advanceStopBodySchema,
@@ -237,6 +262,111 @@ operatorsRoutes.post("/templates/:id/generate", async (c) => {
   const body = generateTemplateSchema.parse(await c.req.json());
   const result = await generateTripsFromTemplate(auth.userId, id, body);
   return c.json(result, 201);
+});
+
+operatorsRoutes.patch("/templates/:id/days/:day", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id, day } = templateDayParamSchema.parse({
+    id: c.req.param("id"),
+    day: c.req.param("day"),
+  });
+  const body = updateTemplateDaySchema.parse(await c.req.json());
+  const result = await updateScheduleTemplateDayAssignment(auth.userId, id, day, body);
+  return c.json(result, 200);
+});
+
+operatorsRoutes.post("/templates/:id/activate", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const { published } = activateTemplateSchema.parse(await c.req.json());
+  const result = await activateScheduleTemplate(auth.userId, id, published);
+  return c.json(result, 200);
+});
+
+operatorsRoutes.get("/fms/vehicles", async (c) => {
+  const auth = getRequiredAuth(c);
+  const vehicles = await getFmsVehiclesPortal(auth.userId);
+  return c.json({ vehicles }, 200);
+});
+
+operatorsRoutes.get("/fms/vehicles/availability", async (c) => {
+  const auth = getRequiredAuth(c);
+  const query = vehicleAvailabilityQuerySchema.parse({
+    dayOfWeek: c.req.query("dayOfWeek"),
+    departTimeLocal: c.req.query("departTimeLocal"),
+    durationMinutes: c.req.query("durationMinutes"),
+    excludeTemplateId: c.req.query("excludeTemplateId") || undefined,
+  });
+  const vehicles = await getFmsVehiclesAvailabilityPortal(auth.userId, query);
+  return c.json({ vehicles }, 200);
+});
+
+operatorsRoutes.post("/fms/vehicles", async (c) => {
+  const auth = getRequiredAuth(c);
+  const body = fmsVehicleUpsertSchema.parse(await c.req.json());
+  const res = await upsertFmsVehiclePortal(auth.userId, body);
+  return c.json(res, 201);
+});
+
+operatorsRoutes.post("/fms/vehicles/bulk-preview", async (c) => {
+  const auth = getRequiredAuth(c);
+  const body = bulkFileSchema.parse(await c.req.json());
+  const preview = await previewBulkFmsPortal(auth.userId, body);
+  return c.json(preview, 200);
+});
+
+operatorsRoutes.post("/fms/vehicles/bulk-commit", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { rows } = bulkCommitSchema.parse(await c.req.json());
+  const res = await commitBulkFmsPortal(auth.userId, rows);
+  return c.json(res, 201);
+});
+
+operatorsRoutes.post("/fms/vehicles/:id/override", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const body = overrideVehicleStatusSchema.parse(await c.req.json());
+  const res = await overrideFmsVehicleStatusPortal(auth.userId, id, body);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.post("/fms/trips/:id/swap-bus", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const body = swapTripBusSchema.parse(await c.req.json());
+  const res = await swapTripBusPortal(auth.userId, id, body);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.get("/fms/maintenance", async (c) => {
+  const auth = getRequiredAuth(c);
+  const vehicleId = c.req.query("vehicleId") || undefined;
+  const records = await listMaintenanceRecordsPortal(auth.userId, vehicleId);
+  return c.json({ records }, 200);
+});
+
+operatorsRoutes.post("/fms/maintenance", async (c) => {
+  const auth = getRequiredAuth(c);
+  const body = maintenanceCreateSchema.parse(await c.req.json());
+  const res = await createMaintenanceRecordPortal(auth.userId, body);
+  return c.json(res, 201);
+});
+
+operatorsRoutes.post("/fms/maintenance/:id/resolve", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const body = maintenanceResolveSchema.parse(await c.req.json());
+  const res = await resolveMaintenanceRecordPortal(auth.userId, id, body);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.get("/fms/reports/weekly", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { startDate } = weeklyReportQuerySchema.parse({
+    startDate: c.req.query("startDate"),
+  });
+  const report = await getWeeklyFleetReportPortal(auth.userId, startDate);
+  return c.json(report, 200);
 });
 
 operatorsRoutes.get("/reconciliation", async (c) => {

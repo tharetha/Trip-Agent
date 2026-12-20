@@ -86,7 +86,7 @@ export const createTripSchema = z
     seatLayout: z.string().trim().max(20).optional().default("2x2"),
     seatConfig: seatConfigSchema.optional(),
     amenities: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
-    driverUserId: z.string().uuid("Assign a driver from your Team before creating a trip"),
+    driverUserId: z.string().uuid().nullable().optional(),
     conductorUserId: z.string().uuid().nullable().optional(),
     scheduleMode: z.enum(["once", "permanent"]).default("once"),
     daysOfWeek: z.array(z.number().int().min(1).max(7)).max(7).optional(),
@@ -101,15 +101,22 @@ export const createTripSchema = z
         Boolean(v.departTimeLocal) &&
         (Boolean(v.etaTimeLocal) || Boolean(v.durationMinutes))),
     "Provide departure and arrival date/time (or time-only schedule for permanent weekly routes)",
+  )
+  .refine(
+    (v) => v.scheduleMode === "permanent" || Boolean(v.driverUserId),
+    "Assign a driver from your Team for a one-off trip",
   );
 
 export const updateTripSchema = z
   .object({
     live_status: z.enum(["on_time", "delayed", "boarding", "departed", "arrived"]).optional(),
     delay_minutes: z.number().int().min(0).max(1440).optional(),
-    status: z.enum(["scheduled", "closed", "cancelled"]).optional(),
+    status: z.enum(["draft", "scheduled", "closed", "cancelled"]).optional(),
     driver_user_id: z.string().uuid().nullable().optional(),
     conductor_user_id: z.string().uuid().nullable().optional(),
+    vehicle_id: z.string().uuid().nullable().optional(),
+    bus_name: z.string().trim().max(120).nullable().optional(),
+    bus_type: z.string().trim().min(1).max(50).nullable().optional(),
     distance_km: z.number().positive().max(10000).nullable().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, "At least one field is required");
@@ -200,7 +207,7 @@ export const createTemplateSchema = z.object({
   busType: z.string().trim().min(1).max(50),
   busName: z.string().trim().max(120).nullable().optional(),
   distanceKm: z.number().positive().max(10000).nullable().optional(),
-  driverUserId: z.string().uuid("Assign a driver for this recurring route"),
+  driverUserId: z.string().uuid().nullable().optional(),
   conductorUserId: z.string().uuid().nullable().optional(),
   isPermanent: z.boolean().default(true),
   seatLayout: z.string().trim().max(20).optional().default("2x2"),
@@ -223,9 +230,94 @@ export const createTemplateSchema = z.object({
   daysOfWeek: z.array(z.number().int().min(1).max(7)).min(1).max(7),
 });
 
+export const templateDayParamSchema = z.object({
+  id: z.string().uuid("Invalid template ID"),
+  day: z.coerce.number().int().min(1).max(7),
+});
+
+export const updateTemplateDaySchema = z.object({
+  active: z.boolean().default(true),
+  driverUserId: z.string().uuid().nullable(),
+  conductorUserId: z.string().uuid().nullable(),
+  vehicleId: z.string().uuid().nullable().optional(),
+  busName: z.string().trim().max(120).nullable().optional(),
+  busType: z.string().trim().max(50).nullable().optional(),
+});
+
+export const activateTemplateSchema = z.object({
+  published: z.boolean(),
+});
+
 export const generateTemplateSchema = z.object({
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   daysAhead: z.number().int().min(1).max(60).default(14),
+});
+
+export const fmsVehicleUpsertSchema = z.object({
+  id: z.string().uuid().optional(),
+  plateNumber: z.string().trim().min(2).max(40),
+  makeModel: z.string().trim().min(2).max(120),
+  yearOfManufacture: z.number().int().min(1970).max(2100).nullable().optional(),
+  seatCapacity: z.number().int().min(1).max(100),
+  seatLayoutCode: z.enum(["2x2", "2x1", "3x2", "1x1"]).default("2x2"),
+  busType: z.string().trim().min(1).max(50).default("Standard"),
+  initialOdometerKm: z.number().min(0).default(0),
+  initialEngineHours: z.number().min(0).default(0),
+  serviceIntervalKm: z.number().positive().default(10000),
+  currentTerminalCode: z.string().trim().max(40).nullable().optional(),
+  insuranceExpiresAt: z.string().trim().nullable().optional(),
+  fitnessExpiresAt: z.string().trim().nullable().optional(),
+  vinChassis: z.string().trim().max(80).nullable().optional(),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+export const bulkFileSchema = z.object({
+  fileName: z.string().trim().min(1).max(160),
+  base64Content: z.string().min(4),
+});
+
+export const bulkCommitSchema = z.object({
+  rows: z.array(z.any()).min(1).max(500),
+});
+
+export const overrideVehicleStatusSchema = z.object({
+  toStatus: z.enum(["AVAILABLE", "ASSIGNED", "AT_DEPARTURE_STATION", "EN_ROUTE", "ARRIVED", "IN_MAINTENANCE"]),
+  reasonCode: z.string().trim().min(2).max(80),
+  notes: z.string().trim().max(400).optional(),
+});
+
+export const swapTripBusSchema = z.object({
+  newVehicleId: z.string().uuid(),
+  reasonCode: z.string().trim().min(2).max(80),
+  notes: z.string().trim().max(400).optional(),
+});
+
+export const maintenanceCreateSchema = z.object({
+  vehicleId: z.string().uuid(),
+  tripId: z.string().uuid().nullable().optional(),
+  recordKind: z.enum(["routine_service", "breakdown", "inspection"]).default("routine_service"),
+  issueCategory: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(1000).optional().default(""),
+  costZmw: z.number().min(0).max(10000000).default(0),
+  odometerKm: z.number().min(0).nullable().optional(),
+  lockVehicleToMaintenance: z.boolean().default(true),
+});
+
+export const maintenanceResolveSchema = z.object({
+  costZmw: z.number().min(0).max(10000000).optional(),
+  releaseVehicle: z.boolean().default(true),
+  notes: z.string().trim().max(500).optional(),
+});
+
+export const weeklyReportQuerySchema = z.object({
+  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+export const vehicleAvailabilityQuerySchema = z.object({
+  dayOfWeek: z.coerce.number().int().min(1).max(7),
+  departTimeLocal: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM format"),
+  durationMinutes: z.coerce.number().int().min(15).max(4320),
+  excludeTemplateId: z.string().uuid().optional(),
 });
 
 export const reconciliationQuerySchema = z.object({

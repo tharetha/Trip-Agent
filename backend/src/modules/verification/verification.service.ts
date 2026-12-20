@@ -23,6 +23,7 @@ export async function getAssignedTripsForStaff(userId: string): Promise<Assigned
         t.live_status, t.seats_total, t.service_mode, t.current_stop_sequence
       FROM public.trips t
       WHERE public.can_verify_trip(t.id)
+        AND t.status <> 'draft'
       ORDER BY t.depart_at DESC
       LIMIT 200
     `;
