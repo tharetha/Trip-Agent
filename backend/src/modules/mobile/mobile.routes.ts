@@ -3,6 +3,7 @@ import { getRequiredAuth, requireAuth, type AppVariables } from "../../middlewar
 import {
   driverTripIdParamSchema,
   emergencyBreakdownSchema,
+  emergencyMessageSchema,
   fmsSyncSchema,
   fmsTransitionSchema,
   telemetrySchema,
@@ -13,6 +14,7 @@ import {
   pushDriverTelemetry,
   reportCrewEmergencyBreakdown,
   runCrewFmsTransition,
+  sendCrewEmergencyMessage,
   setDriverTripState,
   syncCrewFmsQueue,
 } from "./mobile.service.js";
@@ -55,6 +57,14 @@ mobileRoutes.post("/driver/trips/:id/breakdown", async (c) => {
   const { id } = driverTripIdParamSchema.parse({ id: c.req.param("id") });
   const body = emergencyBreakdownSchema.parse(await c.req.json());
   const res = await reportCrewEmergencyBreakdown(auth.userId, id, body);
+  return c.json(res, 201);
+});
+
+mobileRoutes.post("/driver/trips/:id/emergency", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = driverTripIdParamSchema.parse({ id: c.req.param("id") });
+  const body = emergencyMessageSchema.parse(await c.req.json());
+  const res = await sendCrewEmergencyMessage(auth.userId, id, body);
   return c.json(res, 201);
 });
 

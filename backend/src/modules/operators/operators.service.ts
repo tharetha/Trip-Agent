@@ -13,6 +13,8 @@ import { invalidateTripCaches, type SeatMapConfig, type ServiceMode } from "../t
 import {
   assertFmsAssignmentLocksTx,
   commitBulkFleetRows,
+  findDateWindowCrewConflictsTx,
+  findWeeklyCrewConflictsTx,
   findWeeklyVehicleConflictsTx,
   getWeeklyBusDecisionReport,
   listFmsVehiclesForScheduleWindow,
@@ -68,6 +70,12 @@ export interface OperatorTripDto {
   driver_name: string | null;
   conductor_user_id: string | null;
   conductor_name: string | null;
+  origin_dispatcher_id: string | null;
+  origin_dispatcher_name: string | null;
+  destination_dispatcher_id: string | null;
+  destination_dispatcher_name: string | null;
+  halfway_handed_over_at: string | null;
+  vehicle_fleet_status: string | null;
   active_started_at: string | null;
   active_ended_at: string | null;
   gps_latitude: number | null;
@@ -143,27 +151,34 @@ export interface OperatorBookingDto {
 export interface OperatorStaffMemberDto {
   user_id: string;
   role: OperatorStaffRole;
+  is_active: boolean;
   full_name: string | null;
   email: string | null;
   phone: string | null;
   created_at: string;
+  weekly_trips_count: number;
+  weekly_hours: number;
+  weekly_days: number[];
+  recurring_days_count: number;
 }
 
 export async function getOperatorProfile(userId: string): Promise<{
   operator: OperatorDto | null;
   role: OperatorStaffRole | null;
+  isActive: boolean;
   hasConductors: boolean;
   isAdmin: boolean;
 }> {
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     const [memberRows, roleRows] = await Promise.all([
-      tx<(OperatorDto & { staff_role: OperatorStaffRole; has_conductors: boolean })[]>`
+      tx<(OperatorDto & { staff_role: OperatorStaffRole; is_active: boolean; has_conductors: boolean })[]>`
         SELECT
           o.id, o.name, o.phone, o.approved, o.created_at,
           m.role::text AS staff_role,
+          m.is_active,
           exists (
             SELECT 1 FROM public.operator_members c
-            WHERE c.operator_id = o.id AND c.role = 'conductor'
+            WHERE c.operator_id = o.id AND c.role = 'conductor' AND c.is_active = true
           ) AS has_conductors
         FROM public.operator_members m
         JOIN public.operators o ON o.id = m.operator_id
@@ -187,6 +202,7 @@ export async function getOperatorProfile(userId: string): Promise<{
         }
         : null,
       role: first?.staff_role ?? null,
+      isActive: first?.is_active ?? false,
       hasConductors: first?.has_conductors ?? false,
       isAdmin: roleRows.some((r) => r.role === "admin"),
     };
@@ -200,6 +216,9 @@ async function requireWebPortalRole(
   const profile = await getOperatorProfile(userId);
   if (!profile.operator || !profile.role) {
     throw new NotFoundError("Operator registration not found");
+  }
+  if (!profile.isActive) {
+    throw new ForbiddenError("Your staff account is currently marked Inactive / On Leave");
   }
   if (!allowedRoles.includes(profile.role)) {
     throw new ForbiddenError("You do not have web portal permission for this action");
@@ -244,6 +263,12 @@ export async function getOperatorDashboard(
           nullif(trim(dp.full_name), '') AS driver_name,
           t.conductor_user_id,
           nullif(trim(cp.full_name), '') AS conductor_name,
+          t.origin_dispatcher_id,
+          nullif(trim(odp.full_name), '') AS origin_dispatcher_name,
+          t.destination_dispatcher_id,
+          nullif(trim(ddp.full_name), '') AS destination_dispatcher_name,
+          t.halfway_handed_over_at,
+          v.fleet_status AS vehicle_fleet_status,
           t.active_started_at,
           t.active_ended_at, t.gps_latitude, t.gps_longitude, t.gps_updated_at,
           t.telemetry_heading, t.telemetry_speed_kmh, t.telemetry_altitude_m,
@@ -293,8 +318,11 @@ export async function getOperatorDashboard(
             '[]'::jsonb
           ) AS seat_blocks
         FROM public.trips t
+        LEFT JOIN public.vehicles v ON v.id = t.vehicle_id
         LEFT JOIN public.profiles dp ON dp.id = t.driver_user_id
         LEFT JOIN public.profiles cp ON cp.id = t.conductor_user_id
+        LEFT JOIN public.profiles odp ON odp.id = t.origin_dispatcher_id
+        LEFT JOIN public.profiles ddp ON ddp.id = t.destination_dispatcher_id
         WHERE t.operator_id = ${operatorId}::uuid
         ORDER BY t.depart_at DESC
         LIMIT ${limit}
@@ -350,24 +378,30 @@ async function assertCrewMembers(
       throw new BadRequestError("Assign a driver from your operator team");
     }
     if (driverUserId) {
-      const driverRows = await tx<{ user_id: string }[]>`
-        SELECT user_id FROM public.operator_members
+      const driverRows = await tx<{ user_id: string; is_active: boolean }[]>`
+        SELECT user_id, is_active FROM public.operator_members
         WHERE operator_id = ${operatorId}::uuid AND user_id = ${driverUserId}::uuid AND role = 'driver'
         LIMIT 1
       `;
       if (!driverRows[0]) {
         throw new BadRequestError("Assigned driver must belong to your operator team with the driver role");
       }
+      if (!driverRows[0].is_active) {
+        throw new BadRequestError("Selected driver is currently marked Inactive / On Leave and cannot be assigned");
+      }
     }
 
     if (conductorUserId) {
-      const condRows = await tx<{ user_id: string }[]>`
-        SELECT user_id FROM public.operator_members
+      const condRows = await tx<{ user_id: string; is_active: boolean }[]>`
+        SELECT user_id, is_active FROM public.operator_members
         WHERE operator_id = ${operatorId}::uuid AND user_id = ${conductorUserId}::uuid AND role = 'conductor'
         LIMIT 1
       `;
       if (!condRows[0]) {
         throw new BadRequestError("Assigned conductor must belong to your operator team with the conductor role");
+      }
+      if (!condRows[0].is_active) {
+        throw new BadRequestError("Selected conductor is currently marked Inactive / On Leave and cannot be assigned");
       }
     }
   });
@@ -488,6 +522,8 @@ export async function createOperatorTrip(
     amenities?: string[];
     driverUserId?: string | null;
     conductorUserId?: string | null;
+    originDispatcherId?: string | null;
+    destinationDispatcherId?: string | null;
     scheduleMode?: "once" | "permanent";
     daysOfWeek?: number[];
     horizonDays?: number;
@@ -745,12 +781,22 @@ export async function createOperatorTrip(
     const departIsoFinal = input.departAt ?? new Date(departMs).toISOString();
     const etaIsoFinal = input.etaAt ?? new Date(etaMs).toISOString();
 
+    // Prevent double-booking vehicles, drivers, or conductors on overlapping time windows (with 30-min turnaround buffer)
+    await assertFmsAssignmentLocksTx(tx, {
+      operatorId: input.operatorId,
+      departAtIso: departIsoFinal,
+      etaAtIso: etaIsoFinal,
+      ...(vehicleId ? { vehicleId } : {}),
+      ...(input.driverUserId ? { driverUserId: input.driverUserId } : {}),
+      ...(input.conductorUserId ? { conductorUserId: input.conductorUserId } : {}),
+    });
+
     const tripRows = await tx<{ id: string }[]>`
       INSERT INTO public.trips (
         operator_id, route_id, vehicle_id, fare_version_id, service_mode,
         origin, destination, depart_at, eta_at,
         price, seats_total, bus_type, bus_name, distance_km, seat_layout, seat_config,
-        amenities, driver_user_id, conductor_user_id
+        amenities, driver_user_id, conductor_user_id, origin_dispatcher_id, destination_dispatcher_id
       )
       VALUES (
         ${input.operatorId}::uuid,
@@ -771,7 +817,9 @@ export async function createOperatorTrip(
         ${seatConfigJson}::jsonb,
         CASE WHEN ${amenitiesCsv} = '' THEN '{}'::text[] ELSE string_to_array(${amenitiesCsv}, ',') END,
         ${input.driverUserId ?? null}::uuid,
-        ${input.conductorUserId ?? null}::uuid
+        ${input.conductorUserId ?? null}::uuid,
+        ${input.originDispatcherId ?? null}::uuid,
+        ${input.destinationDispatcherId ?? null}::uuid
       )
       RETURNING id
     `;
@@ -796,22 +844,66 @@ export async function updateOperatorTrip(
     status?: string;
     driver_user_id?: string | null;
     conductor_user_id?: string | null;
+    origin_dispatcher_id?: string | null;
+    destination_dispatcher_id?: string | null;
     vehicle_id?: string | null;
     bus_name?: string | null;
     bus_type?: string | null;
     distance_km?: number | null;
   },
 ): Promise<{ id: string }> {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator, role } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
 
   const updated = await withDbContext({ role: "authenticated", userId }, async (tx) => {
-    const curRows = await tx<{ depart_at: string; eta_at: string }[]>`
-      SELECT depart_at, eta_at FROM public.trips
+    const curRows = await tx<{
+      depart_at: string;
+      eta_at: string;
+      origin_dispatcher_id: string | null;
+      destination_dispatcher_id: string | null;
+      halfway_handed_over_at: string | null;
+      depart_date_zm: string;
+      today_zm: string;
+    }[]>`
+      SELECT
+        depart_at, eta_at, origin_dispatcher_id, destination_dispatcher_id, halfway_handed_over_at,
+        to_char(depart_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS depart_date_zm,
+        to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS today_zm
+      FROM public.trips
       WHERE id = ${tripId}::uuid AND operator_id = ${operator.id}::uuid
       LIMIT 1
     `;
     const cur = curRows[0];
     if (!cur) throw new NotFoundError("Trip not found");
+
+    // Dispatchers can only change live status of trips assigned to them and strictly on the same day.
+    if (role === "dispatcher" && patch.live_status !== undefined) {
+      const assignedToMe =
+        cur.origin_dispatcher_id === userId || cur.destination_dispatcher_id === userId;
+      if ((cur.origin_dispatcher_id || cur.destination_dispatcher_id) && !assignedToMe) {
+        throw new ForbiddenError("You can only change status for trips assigned to you");
+      }
+      if (cur.depart_date_zm !== cur.today_zm) {
+        throw new BadRequestError("You can only change live status for today's departures");
+      }
+      if (cur.origin_dispatcher_id && cur.destination_dispatcher_id) {
+        const isOriginSide = !cur.halfway_handed_over_at;
+        if (isOriginSide && cur.origin_dispatcher_id !== userId) {
+          throw new ForbiddenError("This trip is still with the Origin Dispatcher until the halfway point");
+        }
+        if (!isOriginSide && cur.destination_dispatcher_id !== userId) {
+          throw new ForbiddenError("This trip has handed over to the Destination Dispatcher");
+        }
+      }
+    }
+
+    if (patch.driver_user_id !== undefined || patch.conductor_user_id !== undefined) {
+      await assertCrewMembers(
+        operator.id,
+        patch.driver_user_id ?? undefined,
+        patch.conductor_user_id ?? undefined,
+        false,
+      );
+    }
 
     if (patch.vehicle_id || patch.driver_user_id || patch.conductor_user_id) {
       await assertFmsAssignmentLocksTx(tx, {
@@ -846,6 +938,8 @@ export async function updateOperatorTrip(
         status = COALESCE(${patch.status ?? null}, status),
         driver_user_id = CASE WHEN ${patch.driver_user_id !== undefined} THEN ${patch.driver_user_id ?? null}::uuid ELSE driver_user_id END,
         conductor_user_id = CASE WHEN ${patch.conductor_user_id !== undefined} THEN ${patch.conductor_user_id ?? null}::uuid ELSE conductor_user_id END,
+        origin_dispatcher_id = CASE WHEN ${patch.origin_dispatcher_id !== undefined} THEN ${patch.origin_dispatcher_id ?? null}::uuid ELSE origin_dispatcher_id END,
+        destination_dispatcher_id = CASE WHEN ${patch.destination_dispatcher_id !== undefined} THEN ${patch.destination_dispatcher_id ?? null}::uuid ELSE destination_dispatcher_id END,
         vehicle_id = CASE WHEN ${patch.vehicle_id !== undefined} THEN ${patch.vehicle_id ?? null}::uuid ELSE vehicle_id END,
         bus_name = CASE WHEN ${nextBusName !== null} THEN ${nextBusName} ELSE bus_name END,
         bus_type = CASE WHEN ${nextBusType !== null} THEN ${nextBusType} ELSE bus_type END,
@@ -908,20 +1002,186 @@ export async function listOperatorStaff(userId: string): Promise<OperatorStaffMe
   const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
 
   return withDbContext({ role: "service_role" }, async (tx) => {
-    return tx<OperatorStaffMemberDto[]>`
+    const rows = await tx<(Omit<OperatorStaffMemberDto, "weekly_hours" | "weekly_days"> & {
+      weekly_minutes: number;
+      weekly_days: number[] | null;
+    })[]>`
+      WITH week_bounds AS (
+        SELECT
+          date_trunc('week', now() AT TIME ZONE 'Africa/Lusaka') AS week_start_local,
+          date_trunc('week', now() AT TIME ZONE 'Africa/Lusaka') + interval '7 days' AS week_end_local
+      ),
+      trip_assignments AS (
+        SELECT t.driver_user_id AS uid, t.depart_at, t.eta_at
+        FROM public.trips t, week_bounds wb
+        WHERE t.operator_id = ${operator.id}::uuid
+          AND t.driver_user_id IS NOT NULL
+          AND t.status <> 'cancelled'
+          AND t.fms_status <> 'CANCELLED'
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') >= wb.week_start_local
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') < wb.week_end_local
+        UNION ALL
+        SELECT t.conductor_user_id AS uid, t.depart_at, t.eta_at
+        FROM public.trips t, week_bounds wb
+        WHERE t.operator_id = ${operator.id}::uuid
+          AND t.conductor_user_id IS NOT NULL
+          AND t.status <> 'cancelled'
+          AND t.fms_status <> 'CANCELLED'
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') >= wb.week_start_local
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') < wb.week_end_local
+        UNION ALL
+        SELECT t.origin_dispatcher_id AS uid, t.depart_at, t.eta_at
+        FROM public.trips t, week_bounds wb
+        WHERE t.operator_id = ${operator.id}::uuid
+          AND t.origin_dispatcher_id IS NOT NULL
+          AND t.status <> 'cancelled'
+          AND t.fms_status <> 'CANCELLED'
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') >= wb.week_start_local
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') < wb.week_end_local
+        UNION ALL
+        SELECT t.destination_dispatcher_id AS uid, t.depart_at, t.eta_at
+        FROM public.trips t, week_bounds wb
+        WHERE t.operator_id = ${operator.id}::uuid
+          AND t.destination_dispatcher_id IS NOT NULL
+          AND t.destination_dispatcher_id IS DISTINCT FROM t.origin_dispatcher_id
+          AND t.status <> 'cancelled'
+          AND t.fms_status <> 'CANCELLED'
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') >= wb.week_start_local
+          AND (t.depart_at AT TIME ZONE 'Africa/Lusaka') < wb.week_end_local
+      ),
+      weekly_agg AS (
+        SELECT
+          uid,
+          count(*)::int AS weekly_trips_count,
+          coalesce(sum(greatest(15, round(EXTRACT(EPOCH FROM (eta_at - depart_at)) / 60.0))), 0)::int AS weekly_minutes,
+          array_agg(DISTINCT EXTRACT(ISODOW FROM (depart_at AT TIME ZONE 'Africa/Lusaka'))::int ORDER BY EXTRACT(ISODOW FROM (depart_at AT TIME ZONE 'Africa/Lusaka'))::int) AS weekly_days
+        FROM trip_assignments
+        GROUP BY uid
+      ),
+      rec_agg AS (
+        SELECT uid, count(*)::int AS recurring_days_count
+        FROM (
+          SELECT da.driver_user_id AS uid
+          FROM public.schedule_template_day_assignments da
+          JOIN public.schedule_templates st ON st.id = da.schedule_template_id
+          WHERE st.operator_id = ${operator.id}::uuid AND st.active = true AND da.active = true AND da.driver_user_id IS NOT NULL
+          UNION ALL
+          SELECT da.conductor_user_id AS uid
+          FROM public.schedule_template_day_assignments da
+          JOIN public.schedule_templates st ON st.id = da.schedule_template_id
+          WHERE st.operator_id = ${operator.id}::uuid AND st.active = true AND da.active = true AND da.conductor_user_id IS NOT NULL
+        ) r
+        GROUP BY uid
+      )
       SELECT
         m.user_id,
         m.role::text AS role,
+        m.is_active,
         p.full_name,
         u.email,
         u.phone,
-        m.created_at
+        m.created_at,
+        coalesce(w.weekly_trips_count, 0) AS weekly_trips_count,
+        coalesce(w.weekly_minutes, 0) AS weekly_minutes,
+        w.weekly_days,
+        coalesce(ra.recurring_days_count, 0) AS recurring_days_count
       FROM public.operator_members m
       JOIN auth.users u ON u.id = m.user_id
       LEFT JOIN public.profiles p ON p.id = m.user_id
+      LEFT JOIN weekly_agg w ON w.uid = m.user_id
+      LEFT JOIN rec_agg ra ON ra.uid = m.user_id
       WHERE m.operator_id = ${operator.id}::uuid
       ORDER BY m.created_at ASC
     `;
+
+    return rows.map((r) => ({
+      user_id: r.user_id,
+      role: r.role,
+      is_active: r.is_active,
+      full_name: r.full_name,
+      email: r.email,
+      phone: r.phone,
+      created_at: r.created_at,
+      weekly_trips_count: r.weekly_trips_count,
+      weekly_hours: Math.round((r.weekly_minutes / 60) * 10) / 10,
+      weekly_days: r.weekly_days ?? [],
+      recurring_days_count: r.recurring_days_count,
+    }));
+  });
+}
+
+export async function updateOperatorStaffMember(
+  userId: string,
+  targetUserId: string,
+  patch: { role?: "dispatcher" | "driver" | "conductor"; isActive?: boolean },
+): Promise<{ ok: true }> {
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  if (userId === targetUserId) {
+    throw new BadRequestError("Owner cannot change their own role or deactivate themselves");
+  }
+
+  await withDbContext({ role: "service_role" }, async (tx) => {
+    const existing = await tx<{ role: string }[]>`
+      SELECT role::text AS role FROM public.operator_members
+      WHERE operator_id = ${operator.id}::uuid AND user_id = ${targetUserId}::uuid
+      LIMIT 1
+    `;
+    if (!existing[0]) {
+      throw new NotFoundError("Team member not found");
+    }
+    if (existing[0].role === "owner") {
+      throw new BadRequestError("Cannot modify another owner account");
+    }
+
+    await tx`
+      UPDATE public.operator_members
+      SET role = CASE WHEN ${patch.role !== undefined} THEN ${patch.role ?? "driver"}::public.operator_staff_role ELSE role END,
+          is_active = CASE WHEN ${patch.isActive !== undefined} THEN ${patch.isActive ?? true} ELSE is_active END
+      WHERE operator_id = ${operator.id}::uuid AND user_id = ${targetUserId}::uuid
+    `;
+  });
+
+  return { ok: true };
+}
+
+export async function getStaffAvailabilityPortal(
+  userId: string,
+  query: {
+    dayOfWeek?: number;
+    departTimeLocal?: string;
+    durationMinutes?: number;
+    departAt?: string;
+    etaAt?: string;
+    excludeTripId?: string;
+    excludeTemplateId?: string;
+  },
+): Promise<{ conflicts: Record<string, { kind: "inactive" | "schedule" | "trip"; label: string }> }> {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    let map;
+    if (query.departAt && query.etaAt) {
+      map = await findDateWindowCrewConflictsTx(tx, {
+        operatorId: operator.id,
+        departAtIso: query.departAt,
+        etaAtIso: query.etaAt,
+        excludeTripId: query.excludeTripId ?? null,
+      });
+    } else if (query.dayOfWeek && query.departTimeLocal && query.durationMinutes) {
+      map = await findWeeklyCrewConflictsTx(tx, {
+        operatorId: operator.id,
+        dayOfWeek: query.dayOfWeek,
+        departTimeLocal: query.departTimeLocal,
+        durationMinutes: query.durationMinutes,
+        excludeTemplateId: query.excludeTemplateId ?? null,
+      });
+    } else {
+      map = new Map();
+    }
+
+    const conflicts: Record<string, { kind: "inactive" | "schedule" | "trip"; label: string }> = {};
+    for (const [k, v] of map.entries()) conflicts[k] = v;
+    return { conflicts };
   });
 }
 
@@ -1282,6 +1542,39 @@ export async function updateScheduleTemplateDayAssignment(
       }
       resolvedBusName = resolvedBusName ?? v.registration_no;
       resolvedBusType = resolvedBusType ?? (v.make_model || v.bus_type);
+    }
+
+    if (input.active && (input.driverUserId || input.conductorUserId)) {
+      if (input.driverUserId) {
+        const drvConflicts = await findWeeklyCrewConflictsTx(tx, {
+          operatorId: operator.id,
+          dayOfWeek,
+          departTimeLocal: tpl.depart_time_local,
+          durationMinutes: tpl.duration_minutes,
+          excludeTemplateId: templateId,
+          role: "driver",
+          userId: input.driverUserId,
+        });
+        const dc = drvConflicts.get(input.driverUserId);
+        if (dc) {
+          throw new BadRequestError(`Driver schedule conflict: ${dc.label}`);
+        }
+      }
+      if (input.conductorUserId) {
+        const condConflicts = await findWeeklyCrewConflictsTx(tx, {
+          operatorId: operator.id,
+          dayOfWeek,
+          departTimeLocal: tpl.depart_time_local,
+          durationMinutes: tpl.duration_minutes,
+          excludeTemplateId: templateId,
+          role: "conductor",
+          userId: input.conductorUserId,
+        });
+        const cc = condConflicts.get(input.conductorUserId);
+        if (cc) {
+          throw new BadRequestError(`Conductor schedule conflict: ${cc.label}`);
+        }
+      }
     }
 
     await tx`
@@ -1784,9 +2077,15 @@ export async function listDispatchMessages(userId: string, tripId: string) {
       sender_id: string;
       sender_role: string;
       message: string;
+      message_kind: string;
+      target_audience: string;
+      acknowledged_at: string | null;
+      escalated_to_operator: boolean;
       created_at: string;
     }[]>`
-      SELECT id, trip_id, sender_id, sender_role, message, created_at
+      SELECT
+        id, trip_id, sender_id, sender_role, message,
+        message_kind, target_audience, acknowledged_at, escalated_to_operator, created_at
       FROM public.dispatch_messages
       WHERE trip_id = ${tripId}::uuid
       ORDER BY created_at DESC
@@ -1795,20 +2094,277 @@ export async function listDispatchMessages(userId: string, tripId: string) {
   });
 }
 
-export async function sendDispatchMessage(userId: string, tripId: string, message: string) {
+export async function sendDispatchMessage(
+  userId: string,
+  tripId: string,
+  message: string,
+  messageKind: "radio" | "emergency" | "breakdown" | "escalation" = "radio",
+  targetAudience: "crew" | "operator" | "both" = "crew",
+) {
   const profile = await getOperatorProfile(userId);
-  if (!profile.operator || !profile.role) {
-    throw new ForbiddenError("Operator membership required");
+  if (!profile.operator || !profile.role || !profile.isActive) {
+    throw new ForbiddenError("Active operator membership required");
   }
 
+  const effectiveEscalated =
+    targetAudience === "operator" ||
+    messageKind === "escalation" ||
+    messageKind === "emergency" ||
+    messageKind === "breakdown";
+
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const tripRows = await tx<{
+      origin_dispatcher_id: string | null;
+      destination_dispatcher_id: string | null;
+      halfway_handed_over_at: string | null;
+    }[]>`
+      SELECT origin_dispatcher_id, destination_dispatcher_id, halfway_handed_over_at
+      FROM public.trips
+      WHERE id = ${tripId}::uuid
+      LIMIT 1
+    `;
+    const tr = tripRows[0];
+    const targetDispatcher = tr
+      ? tr.halfway_handed_over_at
+        ? tr.destination_dispatcher_id ?? tr.origin_dispatcher_id
+        : tr.origin_dispatcher_id ?? tr.destination_dispatcher_id
+      : null;
+
     const rows = await tx<{ id: string; created_at: string }[]>`
-      INSERT INTO public.dispatch_messages (trip_id, operator_id, sender_id, sender_role, message)
-      VALUES (${tripId}::uuid, ${profile.operator!.id}::uuid, ${userId}::uuid, ${profile.role!}, ${message})
+      INSERT INTO public.dispatch_messages (
+        trip_id, operator_id, sender_id, sender_role, message, message_kind,
+        target_audience, target_dispatcher_id,
+        escalated_to_operator, escalated_at
+      )
+      VALUES (
+        ${tripId}::uuid, ${profile.operator!.id}::uuid, ${userId}::uuid, ${profile.role!},
+        ${message}, ${messageKind}, ${targetAudience}, ${targetDispatcher}::uuid,
+        ${effectiveEscalated},
+        ${effectiveEscalated ? new Date().toISOString() : null}::timestamptz
+      )
       RETURNING id, created_at
     `;
     return rows[0]!;
   });
+}
+
+export async function getOperatorAlertsPortal(userId: string) {
+  const { operator, role } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const [unackRows, breakdownTripRows, openMaintRows] = await Promise.all([
+      tx<{
+        id: string;
+        trip_id: string;
+        sender_role: string;
+        message: string;
+        message_kind: string;
+        escalated_to_operator: boolean;
+        created_at: string;
+        origin: string;
+        destination: string;
+        depart_at: string;
+        bus_name: string | null;
+      }[]>`
+        SELECT
+          dm.id, dm.trip_id, dm.sender_role, dm.message, dm.message_kind,
+          dm.escalated_to_operator, dm.created_at,
+          t.origin, t.destination, t.depart_at, t.bus_name
+        FROM public.dispatch_messages dm
+        JOIN public.trips t ON t.id = dm.trip_id
+        WHERE dm.operator_id = ${operator.id}::uuid
+          AND dm.acknowledged_at IS NULL
+          AND (
+            (
+              ${role} = 'owner'
+              AND dm.sender_role <> 'owner'
+              AND (
+                dm.target_audience IN ('operator', 'both')
+                OR dm.escalated_to_operator = true
+                OR dm.message_kind IN ('emergency', 'breakdown', 'unauthorized_stop', 'escalation')
+              )
+            )
+            OR (
+              ${role} = 'dispatcher'
+              AND (dm.target_dispatcher_id = ${userId}::uuid OR dm.target_dispatcher_id IS NULL)
+              AND dm.sender_role <> 'dispatcher'
+              AND dm.target_audience IN ('crew', 'both')
+            )
+          )
+        ORDER BY
+          CASE WHEN dm.message_kind IN ('emergency', 'breakdown', 'unauthorized_stop') THEN 0 ELSE 1 END,
+          dm.created_at DESC
+        LIMIT 30
+      `,
+      tx<{
+        trip_id: string;
+        origin: string;
+        destination: string;
+        depart_at: string;
+        bus_name: string | null;
+        vehicle_id: string;
+        registration_no: string;
+        fms_status: string;
+      }[]>`
+        SELECT
+          t.id AS trip_id, t.origin, t.destination, t.depart_at, t.bus_name,
+          v.id AS vehicle_id, v.registration_no, t.fms_status
+        FROM public.trips t
+        JOIN public.vehicles v ON v.id = t.vehicle_id
+        WHERE t.operator_id = ${operator.id}::uuid
+          AND v.fleet_status = 'IN_MAINTENANCE'
+          AND t.status IN ('scheduled', 'draft')
+          AND t.fms_status NOT IN ('ARRIVED', 'CANCELLED')
+          AND t.depart_at >= now() - interval '6 hours'
+        ORDER BY t.depart_at ASC
+      `,
+      tx<{ cnt: number }[]>`
+        SELECT count(*)::int AS cnt
+        FROM public.maintenance_records
+        WHERE operator_id = ${operator.id}::uuid
+          AND status IN ('open', 'in_progress')
+      `,
+    ]);
+
+    return {
+      unreadMessagesCount: unackRows.length,
+      recentMessages: unackRows,
+      breakdownTrips: breakdownTripRows,
+      openBreakdownsCount: openMaintRows[0]?.cnt ?? 0,
+    };
+  });
+}
+
+export async function acknowledgeDispatchMessagePortal(userId: string, messageId: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    await tx`
+      UPDATE public.dispatch_messages
+      SET acknowledged_at = now(), acknowledged_by = ${userId}::uuid
+      WHERE id = ${messageId}::uuid AND operator_id = ${operator.id}::uuid
+    `;
+    return { ok: true as const };
+  });
+}
+
+export async function acknowledgeAllDispatchMessagesPortal(userId: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    await tx`
+      UPDATE public.dispatch_messages
+      SET acknowledged_at = now(), acknowledged_by = ${userId}::uuid
+      WHERE operator_id = ${operator.id}::uuid AND acknowledged_at IS NULL
+    `;
+    return { ok: true as const };
+  });
+}
+
+export async function escalateDispatchMessagePortal(userId: string, messageId: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const rows = await tx<{ trip_id: string; message: string }[]>`
+      UPDATE public.dispatch_messages
+      SET escalated_to_operator = true,
+          escalated_at = now()
+      WHERE id = ${messageId}::uuid AND operator_id = ${operator.id}::uuid
+      RETURNING trip_id, message
+    `;
+    const row = rows[0];
+    if (!row) throw new NotFoundError("Message not found");
+    await tx`
+      INSERT INTO public.dispatch_messages (
+        trip_id, operator_id, sender_id, sender_role, message, message_kind,
+        escalated_to_operator, escalated_at
+      )
+      VALUES (
+        ${row.trip_id}::uuid, ${operator.id}::uuid, ${userId}::uuid, 'dispatcher',
+        ${`ESCALATED TO OPERATOR: ${row.message}`}, 'escalation', true, now()
+      )
+    `;
+    return { ok: true as const };
+  });
+}
+
+export async function lookupBookingByCodePortal(userId: string, code: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const normalized = code.trim().toUpperCase();
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const rows = await tx<{
+      id: string;
+      ticket_code: string;
+      trip_id: string;
+      passenger_name: string;
+      phone: string;
+      seats: number;
+      seat_codes: string[];
+      passengers: unknown;
+      total: string | number;
+      payment_method: string;
+      payment_status: string;
+      status: string;
+      origin: string;
+      destination: string;
+      depart_at: string;
+      bus_name: string | null;
+      bus_type: string;
+      issued_qr_count: number;
+    }[]>`
+      SELECT
+        b.id, b.ticket_code, b.trip_id, b.passenger_name, b.phone,
+        b.seats, b.seat_codes, b.passengers, b.total,
+        b.payment_method, b.payment_status, b.status,
+        t.origin, t.destination, t.depart_at, t.bus_name, t.bus_type,
+        (SELECT count(*)::int FROM public.passenger_tickets pt WHERE pt.booking_id = b.id) AS issued_qr_count
+      FROM public.bus_bookings b
+      JOIN public.trips t ON t.id = b.trip_id
+      WHERE t.operator_id = ${operator.id}::uuid
+        AND upper(trim(b.ticket_code)) = ${normalized}
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row) throw new NotFoundError(`No booking found with code ${normalized}`);
+    return { ...row, total: Number(row.total) };
+  });
+}
+
+export async function confirmCashBookingPortal(userId: string, bookingId: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const rows = await tx<{
+      id: string;
+      trip_id: string;
+      ticket_code: string;
+      payment_method: string;
+      payment_status: string;
+    }[]>`
+      SELECT b.id, b.trip_id, b.ticket_code, b.payment_method, b.payment_status
+      FROM public.bus_bookings b
+      JOIN public.trips t ON t.id = b.trip_id
+      WHERE b.id = ${bookingId}::uuid AND t.operator_id = ${operator.id}::uuid
+      LIMIT 1
+    `;
+    const b = rows[0];
+    if (!b) throw new NotFoundError("Booking not found");
+    if (b.payment_status === "paid") {
+      const cnt = await tx<{ c: number }[]>`
+        SELECT count(*)::int AS c FROM public.passenger_tickets WHERE booking_id = ${bookingId}::uuid
+      `;
+      return { ok: true as const, alreadyPaid: true, ticketCode: b.ticket_code, qrCount: cnt[0]?.c ?? 0, tripId: b.trip_id };
+    }
+
+    await tx`
+      UPDATE public.bus_bookings
+      SET payment_status = 'paid'
+      WHERE id = ${bookingId}::uuid
+    `;
+    const cnt = await tx<{ c: number }[]>`
+      SELECT count(*)::int AS c FROM public.passenger_tickets WHERE booking_id = ${bookingId}::uuid
+    `;
+    return { ok: true as const, alreadyPaid: false, ticketCode: b.ticket_code, qrCount: cnt[0]?.c ?? 0, tripId: b.trip_id };
+  });
+
+  await invalidateTripCaches(res.tripId);
+  return { ok: res.ok, alreadyPaid: res.alreadyPaid, ticketCode: res.ticketCode, qrCount: res.qrCount };
 }
 
 export interface FleetBusDto {
@@ -2157,13 +2713,20 @@ export async function overrideFmsVehicleStatusPortal(
 ) {
   const { operator, role } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
-    const vRows = await tx<{ fleet_status: string; current_odometer_km: string | number }[]>`
-      SELECT fleet_status, current_odometer_km FROM public.vehicles
+    const vRows = await tx<{ registration_no: string; fleet_status: string; current_odometer_km: string | number }[]>`
+      SELECT registration_no, fleet_status, current_odometer_km FROM public.vehicles
       WHERE id = ${vehicleId}::uuid AND operator_id = ${operator.id}::uuid
       FOR UPDATE
     `;
     const v = vRows[0];
     if (!v) throw new NotFoundError("Vehicle not found");
+
+    // Once locked in maintenance, NO override anywhere can bypass the Maintenance Log release workflow.
+    if (v.fleet_status === "IN_MAINTENANCE") {
+      throw new BadRequestError(
+        `Bus ${v.registration_no} is locked IN_MAINTENANCE and cannot be overridden. Release it from Maintenance & Breakdowns after service is complete.`,
+      );
+    }
 
     await tx`
       UPDATE public.vehicles SET fleet_status = ${input.toStatus}, updated_at = now()
@@ -2279,33 +2842,51 @@ export async function createMaintenanceRecordPortal(
 export async function resolveMaintenanceRecordPortal(
   userId: string,
   recordId: string,
-  input: { costZmw?: number | undefined; releaseVehicle: boolean; notes?: string | undefined },
+  input: {
+    costZmw?: number | undefined;
+    releaseVehicle: boolean;
+    decisionOutcome?: "minor_resolved" | "major_maintenance" | undefined;
+    notes?: string | undefined;
+  },
 ) {
   const { operator, role } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
-  return withDbContext({ role: "authenticated", userId }, async (tx) => {
-    const recRows = await tx<{ vehicle_id: string; odometer_km: string | number | null; record_kind: string }[]>`
+  const outcome =
+    input.decisionOutcome ?? (input.releaseVehicle ? "minor_resolved" : "major_maintenance");
+  const isMajor = outcome === "major_maintenance";
+  const costVal = input.costZmw !== undefined ? Number(input.costZmw) : null;
+  const noteVal = input.notes?.trim() ? input.notes.trim() : null;
+
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    const recRows = await tx<{ vehicle_id: string; odometer_km: string | number | null; record_kind: string; status: string }[]>`
       UPDATE public.maintenance_records
-      SET status = 'resolved',
-          resolved_at = now(),
-          resolved_by = ${userId}::uuid,
-          cost_zmw = COALESCE(${input.costZmw ?? null}, cost_zmw),
-          description = CASE WHEN ${input.notes ?? null} IS NOT NULL THEN coalesce(description || ' | ', '') || ${input.notes ?? ''} ELSE description END
+      SET status = ${isMajor ? "in_progress" : "resolved"},
+          decision_outcome = ${outcome},
+          resolved_at = CASE WHEN ${isMajor} THEN NULL ELSE now() END,
+          resolved_by = CASE WHEN ${isMajor} THEN NULL ELSE ${userId}::uuid END,
+          cost_zmw = COALESCE(${costVal}::numeric, cost_zmw),
+          description = CASE
+            WHEN ${noteVal}::text IS NOT NULL THEN coalesce(description || ' | ', '') || ${noteVal ?? ""}::text
+            ELSE description
+          END
       WHERE id = ${recordId}::uuid AND operator_id = ${operator.id}::uuid
-      RETURNING vehicle_id, odometer_km, record_kind
+      RETURNING vehicle_id, odometer_km, record_kind, status
     `;
     const rec = recRows[0];
     if (!rec) throw new NotFoundError("Maintenance record not found");
 
-    if (input.releaseVehicle) {
+    const vRows = await tx<{ fleet_status: string; current_odometer_km: string | number }[]>`
+      SELECT fleet_status, current_odometer_km FROM public.vehicles
+      WHERE id = ${rec.vehicle_id}::uuid
+      LIMIT 1
+    `;
+    const prevStatus = vRows[0]?.fleet_status ?? "IN_MAINTENANCE";
+
+    if (isMajor) {
       await tx`
         UPDATE public.vehicles
-        SET fleet_status = 'AVAILABLE',
-            last_service_odometer_km = CASE
-              WHEN ${rec.record_kind} = 'routine_service' THEN coalesce(${rec.odometer_km !== null ? Number(rec.odometer_km) : null}, current_odometer_km)
-              ELSE last_service_odometer_km
-            END,
+        SET fleet_status = 'IN_MAINTENANCE',
             updated_at = now()
-        WHERE id = ${rec.vehicle_id}::uuid AND fleet_status = 'IN_MAINTENANCE'
+        WHERE id = ${rec.vehicle_id}::uuid
       `;
       await tx`
         INSERT INTO public.bus_status_audit_logs (
@@ -2313,12 +2894,39 @@ export async function resolveMaintenanceRecordPortal(
           is_override, reason_code, notes, actor_user_id, actor_role
         )
         VALUES (
-          ${operator.id}::uuid, ${rec.vehicle_id}::uuid, 'IN_MAINTENANCE', 'AVAILABLE',
-          true, 'MAINTENANCE_RESOLVED', ${input.notes ?? null}, ${userId}::uuid, ${role}
+          ${operator.id}::uuid, ${rec.vehicle_id}::uuid, ${prevStatus}, 'IN_MAINTENANCE',
+          true, 'MAJOR_MAINTENANCE_LOCK', ${noteVal ?? "Flagged major — locked in maintenance log"},
+          ${userId}::uuid, ${role}
+        )
+      `;
+    } else if (input.releaseVehicle) {
+      const nextSvcOdo =
+        rec.odometer_km !== null
+          ? Number(rec.odometer_km)
+          : Number(vRows[0]?.current_odometer_km ?? 0);
+      await tx`
+        UPDATE public.vehicles
+        SET fleet_status = 'AVAILABLE',
+            last_service_odometer_km = CASE
+              WHEN ${rec.record_kind} = 'routine_service' THEN ${nextSvcOdo}::numeric
+              ELSE last_service_odometer_km
+            END,
+            updated_at = now()
+        WHERE id = ${rec.vehicle_id}::uuid
+      `;
+      await tx`
+        INSERT INTO public.bus_status_audit_logs (
+          operator_id, vehicle_id, from_status, to_status,
+          is_override, reason_code, notes, actor_user_id, actor_role
+        )
+        VALUES (
+          ${operator.id}::uuid, ${rec.vehicle_id}::uuid, ${prevStatus}, 'AVAILABLE',
+          true, 'MAINTENANCE_RESOLVED', ${noteVal ?? "Minor issue resolved / service completed"},
+          ${userId}::uuid, ${role}
         )
       `;
     }
-    return { ok: true as const };
+    return { ok: true as const, decisionOutcome: outcome };
   });
 }
 

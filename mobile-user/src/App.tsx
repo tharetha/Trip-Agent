@@ -881,6 +881,7 @@ function MyTripsTab({
 
   if (selectedCode && ticketQ.data) {
     const t = ticketQ.data;
+    const eta = new Date(new Date(t.eta_at).getTime() + t.delay_minutes * 60000).toISOString();
     return (
       <section className="space-y-4">
         <button
@@ -891,28 +892,7 @@ function MyTripsTab({
           ← Back to My Trips
         </button>
 
-        <div className="overflow-hidden rounded-2xl bg-card shadow-sm border">
-          <div className="bg-primary p-4 text-primary-foreground">
-            <p className="text-[11px] uppercase opacity-80">Ticket code</p>
-            <p className="font-display text-3xl tracking-widest">{t.ticket_code}</p>
-            <p className="mt-1 text-xs opacity-90">
-              {t.operator_name} · {t.bus_type}
-            </p>
-          </div>
-          <div className="p-4 text-xs space-y-2">
-            <p className="font-semibold">
-              {t.origin} → {t.destination} · {liveLabel(t.live_status)}
-            </p>
-            <p className="text-muted-foreground">
-              {day(t.depart_at)} {time(t.depart_at)} · Seats{" "}
-              {t.seat_codes?.join(", ") || t.seat_numbers.join(", ")} ·{" "}
-              {paymentLabel(t.payment_method)} ({t.payment_status})
-            </p>
-          </div>
-        </div>
-
-        {t.payment_status === "paid" &&
-          t.status !== "cancelled" &&
+        {t.payment_status === "paid" && t.status !== "cancelled" ? (
           t.booking?.passenger_tickets.map((pt) => (
             <DigitalTicket
               key={pt.id}
@@ -922,16 +902,51 @@ function MyTripsTab({
                 seat: pt.seat_no,
                 seatCode: pt.seat_code,
                 operator: t.operator_name,
+                busType: t.bus_type,
+                busName: t.bus_name,
                 origin: t.origin,
                 destination: t.destination,
                 depart: t.depart_at,
+                eta,
                 pickup: t.pickup ?? "Main station",
+                pickupTime: t.pickup_time,
                 dropoff: t.dropoff ?? "Main station",
+                total: t.total,
+                paymentMethod: t.payment_method,
+                liveStatus: t.live_status,
+                delayMinutes: t.delay_minutes,
+                operatorPhone: t.operator_phone,
                 token: pt.verification_token,
                 usedAt: pt.used_at,
+                boardingStatus: pt.boarding_status,
+                disembarkedAt: pt.disembarked_at,
               }}
             />
-          ))}
+          ))
+        ) : (
+          <div className="overflow-hidden rounded-2xl bg-card shadow-sm border">
+            <div className="bg-primary p-4 text-primary-foreground">
+              <p className="text-[11px] uppercase opacity-80">Ticket code</p>
+              <p className="font-display text-3xl tracking-widest">{t.ticket_code}</p>
+              <p className="mt-1 text-xs opacity-90">
+                {t.operator_name} · {t.bus_type}
+              </p>
+            </div>
+            <div className="p-4 text-xs space-y-2">
+              <p className="font-semibold">
+                {t.origin} → {t.destination} · {liveLabel(t.live_status)}
+              </p>
+              <p className="text-muted-foreground">
+                {day(t.depart_at)} {time(t.depart_at)} · Seats{" "}
+                {t.seat_codes?.join(", ") || t.seat_numbers.join(", ")} ·{" "}
+                {paymentLabel(t.payment_method)} ({t.payment_status})
+              </p>
+              <p className="rounded-lg bg-secondary p-2.5 text-[11px]">
+                Show this code at the Dispatcher desk to pay and generate your QR pass (you can pay before trip day too).
+              </p>
+            </div>
+          </div>
+        )}
 
         {t.booking?.trips && <TripTracking trip={t.booking.trips} />}
       </section>

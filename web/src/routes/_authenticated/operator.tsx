@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
   AlertTriangle,
+  Bell,
   BusFront,
   CheckCircle2,
   ClipboardList,
@@ -108,10 +109,16 @@ function Operator() {
         </div>
         <div className="flex flex-wrap gap-2">
           {op && (
-            <Button asChild variant="outline">
-              <Link to="/verify">
-                <ScanLine className="size-4" /> Verify tickets
-              </Link>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                toast.info(
+                  "QR ticket scanning is strictly for Drivers and Conductors using the Trip Agent Crew App.",
+                )
+              }
+            >
+              <ScanLine className="size-4" /> Verify tickets (Crew only)
             </Button>
           )}
           {me.data?.isAdmin && (
@@ -174,12 +181,19 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
   const [activeCommsTrip, setActiveCommsTrip] = useState<string | null>(null);
   const [activeBlocksTrip, setActiveBlocksTrip] = useState<string | null>(null);
   const [activeManifestTrip, setActiveManifestTrip] = useState<string | null>(null);
+  const [showAlertsDrawer, setShowAlertsDrawer] = useState(false);
   const qc = useQueryClient();
 
   const dashboard = useQuery({
     queryKey: ["op-dashboard", operatorId],
     refetchInterval: 30_000,
     queryFn: () => operatorService.getDashboard(0),
+  });
+
+  const alertsQ = useQuery({
+    queryKey: ["op-alerts", operatorId],
+    refetchInterval: 15_000,
+    queryFn: () => operatorService.getAlerts(),
   });
 
   const staffQ = useQuery({
@@ -214,8 +228,8 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
       await operatorService.updateBooking(id, patch);
       toast.success("Saved");
       refresh();
-    } catch {
-      toast.error("Couldn't save");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't save");
     }
   }
 
@@ -260,11 +274,189 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
         ["templates", "Schedules"],
       ];
 
-  const drivers = (staffQ.data ?? []).filter((s) => s.role === "driver");
-  const conductors = (staffQ.data ?? []).filter((s) => s.role === "conductor");
+  const drivers = (staffQ.data ?? []).filter((s) => s.role === "driver" && s.is_active !== false);
+  const conductors = (staffQ.data ?? []).filter((s) => s.role === "conductor" && s.is_active !== false);
+  const dispatchers = (staffQ.data ?? []).filter((s) => s.role === "dispatcher" && s.is_active !== false);
+  const unreadAlerts = alertsQ.data?.unreadMessagesCount ?? 0;
+  const breakdownTrips = alertsQ.data?.breakdownTrips ?? [];
+  const openBreakdowns = alertsQ.data?.openBreakdownsCount ?? 0;
+  const urgentMessages = (alertsQ.data?.recentMessages ?? []).filter(
+    (m) => m.message_kind === "emergency" || m.message_kind === "breakdown" || m.message_kind === "unauthorized_stop",
+  );
 
   return (
     <>
+      {/* Red Bell Message & Breakdown Alert Bar */}
+      <div className="mt-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-3.5 shadow-sm">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setShowAlertsDrawer((v) => !v)}
+              className={`relative inline-flex size-10 items-center justify-center rounded-full border transition ${
+                unreadAlerts > 0
+                  ? "border-destructive/50 bg-destructive/10 text-destructive"
+                  : "bg-background text-muted-foreground hover:text-foreground"
+              }`}
+              aria-label="Toggle message alerts"
+            >
+              <Bell className={`size-5 ${unreadAlerts > 0 ? "animate-pulse" : ""}`} />
+              {unreadAlerts > 0 && (
+                <span className="absolute -right-1 -top-1 flex min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">
+                  {unreadAlerts > 99 ? "99+" : unreadAlerts}
+                </span>
+              )}
+            </button>
+            <div>
+              <p className="text-sm font-bold">
+                {unreadAlerts > 0
+                  ? `${unreadAlerts} pending message${unreadAlerts === 1 ? "" : "s"} from crew / dispatchers`
+                  : "No pending crew or dispatcher messages"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {urgentMessages.length > 0
+                  ? `${urgentMessages.length} urgent alert${urgentMessages.length === 1 ? "" : "s"} require attention`
+                  : openBreakdowns > 0
+                    ? `${openBreakdowns} open breakdown / maintenance record${openBreakdowns === 1 ? "" : "s"}`
+                    : "All clear — radio and fleet alerts update every 15 seconds."}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {unreadAlerts > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowAlertsDrawer((v) => !v)}
+                className="rounded-full bg-destructive px-3.5 py-1.5 text-xs font-bold text-destructive-foreground"
+              >
+                {showAlertsDrawer ? "Hide alerts" : `View messages (${unreadAlerts})`}
+              </button>
+            )}
+            {openBreakdowns > 0 && (
+              <Link
+                to="/buses"
+                className="rounded-full border border-destructive/40 bg-destructive/10 px-3.5 py-1.5 text-xs font-bold text-destructive"
+              >
+                Maintenance ({openBreakdowns}) →
+              </Link>
+            )}
+          </div>
+        </div>
+
+        {/* Breakdown Impact Banner across ALL affected scheduled trips */}
+        {breakdownTrips.length > 0 && (
+          <div className="space-y-2 rounded-2xl border-2 border-destructive/50 bg-destructive/10 p-4 text-xs text-destructive">
+            <p className="flex items-center gap-2 text-sm font-bold">
+              <AlertTriangle className="size-4" />
+              Bus Breakdown Alert — {breakdownTrips.length} scheduled trip
+              {breakdownTrips.length === 1 ? "" : "s"} assigned to bus(es) locked IN MAINTENANCE
+            </p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {breakdownTrips.map((bt) => (
+                <div
+                  key={bt.trip_id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-card px-3 py-2 text-foreground"
+                >
+                  <div>
+                    <p className="font-bold">
+                      {bt.registration_no} · {bt.origin} → {bt.destination}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {day(bt.depart_at)} {time(bt.depart_at)} · Status: {bt.fms_status}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFocusedTripId(bt.trip_id);
+                      setTab("templates");
+                    }}
+                    className="rounded-lg bg-destructive px-2.5 py-1.5 text-[11px] font-bold text-destructive-foreground"
+                  >
+                    Swap bus →
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Expandable Pending Messages Drawer */}
+        {showAlertsDrawer && (
+          <div className="space-y-2 rounded-2xl border bg-card p-4 shadow-sm">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold">Pending Radio &amp; Alert Messages</h3>
+              {unreadAlerts > 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await operatorService.acknowledgeAllMessages();
+                    toast.success("All messages marked acknowledged");
+                    qc.invalidateQueries({ queryKey: ["op-alerts", operatorId] });
+                  }}
+                  className="rounded-full border px-3 py-1 text-xs font-semibold"
+                >
+                  Mark all read
+                </button>
+              )}
+            </div>
+            {(alertsQ.data?.recentMessages ?? []).length === 0 ? (
+              <p className="text-xs text-muted-foreground">No unread messages right now.</p>
+            ) : (
+              <div className="max-h-72 space-y-2 overflow-y-auto">
+                {(alertsQ.data?.recentMessages ?? []).map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex flex-wrap items-start justify-between gap-2 rounded-xl border p-3 text-xs ${
+                      m.message_kind === "emergency" ||
+                      m.message_kind === "breakdown" ||
+                      m.message_kind === "unauthorized_stop"
+                        ? "border-destructive/40 bg-destructive/5"
+                        : "bg-background"
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-bold">
+                        <span className="uppercase">{m.message_kind.replace(/_/g, " ")}</span> ·{" "}
+                        {m.origin} → {m.destination} ({m.bus_name || "No plate"})
+                      </p>
+                      <p>{m.message}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        From <strong className="uppercase">{m.sender_role}</strong> ·{" "}
+                        {day(m.created_at)} {time(m.created_at)}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFocusedTripId(m.trip_id);
+                          setTab("templates");
+                          setShowAlertsDrawer(false);
+                        }}
+                        className="rounded-lg border px-2.5 py-1 font-semibold"
+                      >
+                        Open trip
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await operatorService.acknowledgeMessage(m.id);
+                          qc.invalidateQueries({ queryKey: ["op-alerts", operatorId] });
+                        }}
+                        className="rounded-lg bg-primary px-2.5 py-1 font-bold text-primary-foreground"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="mt-6 grid gap-3 sm:grid-cols-4">
         <Stat k="Seats sold" v={String(active.reduce((s, b) => s + b.seats, 0))} />
         <Stat k="Confirmed revenue" v={kwacha(revenue)} />
@@ -291,6 +483,7 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
           role={role}
           drivers={drivers}
           conductors={conductors}
+          dispatchers={dispatchers}
           vehicles={vehiclesQ.data ?? []}
           onGoToTeam={() => setTab("team")}
           onDone={(msg, targetTab) => {
@@ -305,6 +498,7 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
         <ScheduleTemplatesPanel
           drivers={drivers}
           conductors={conductors}
+          dispatchers={dispatchers}
           vehicles={vehiclesQ.data ?? []}
           trips={trips}
           focusedTripId={focusedTripId}
@@ -583,17 +777,29 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
                     : ""}
                 </p>
               </div>
-              <div className="flex gap-2">
-                <select
-                  aria-label="Payment"
-                  value={b.payment_status}
-                  onChange={(e) => updBooking(b.id, { payment_status: e.target.value })}
-                  className="rounded-xl border bg-background px-3 py-2 text-sm"
-                >
-                  <option value="pending">Payment pending</option>
-                  <option value="paid">Paid</option>
-                  <option value="refunded">Refunded</option>
-                </select>
+              <div className="flex flex-wrap items-center gap-2">
+                {b.payment_method === "cash" &&
+                b.payment_status === "pending" &&
+                role === "owner" &&
+                dispatchers.length > 0 ? (
+                  <span
+                    className="rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
+                    title="Cash at boarding payments are verified directly by your Dispatcher in the Crew App"
+                  >
+                    Cash · Dispatcher confirms
+                  </span>
+                ) : (
+                  <select
+                    aria-label="Payment"
+                    value={b.payment_status}
+                    onChange={(e) => updBooking(b.id, { payment_status: e.target.value })}
+                    className="rounded-xl border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="pending">Payment pending</option>
+                    <option value="paid">Paid</option>
+                    <option value="refunded">Refunded</option>
+                  </select>
+                )}
                 <select
                   aria-label="Booking status"
                   value={b.status}
@@ -1035,38 +1241,154 @@ function TeamPanel({
         )}
       </form>
 
-      <div className="space-y-2">
-        {staff.map((m) => (
-          <div
-            key={m.user_id}
-            className="flex items-center justify-between rounded-xl border bg-card p-4 text-sm"
-          >
-            <div>
-              <p className="font-semibold">
-                {m.full_name || m.phone || m.email}{" "}
-                <span className="rounded-full bg-secondary px-2 py-0.5 text-xs uppercase">
-                  {m.role}
-                </span>
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {[m.phone, m.email].filter(Boolean).join(" · ")}
-              </p>
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-foreground">
+            Team roster &amp; weekly workload ({staff.length})
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Change roles, pause staff on sick/annual leave, and balance weekly driving hours.
+          </p>
+        </div>
+
+        {staff.map((m) => {
+          const isActive = m.is_active !== false;
+          const tripsCount = m.weekly_trips_count ?? 0;
+          const hours = m.weekly_hours ?? 0;
+          const recDays = m.recurring_days_count ?? 0;
+          const dayLabels = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+          const activeDays = (m.weekly_days ?? []).map((d) => dayLabels[d] ?? "").filter(Boolean);
+          const loadPct = Math.min(100, Math.round((hours / 48) * 100));
+          const loadColor =
+            hours >= 45 ? "bg-destructive" : hours >= 32 ? "bg-amber-500" : "bg-emerald-500";
+
+          return (
+            <div
+              key={m.user_id}
+              className={`rounded-2xl border bg-card p-4 text-sm transition ${
+                isActive ? "" : "border-amber-500/40 bg-amber-50/30 opacity-85"
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold">{m.full_name || m.phone || m.email}</p>
+                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-bold uppercase">
+                      {m.role}
+                    </span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase ${
+                        isActive
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}
+                    >
+                      {isActive ? "Active" : "Inactive / Leave"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {[m.phone, m.email].filter(Boolean).join(" · ")}
+                  </p>
+                </div>
+
+                {m.role !== "owner" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Change role for ${m.full_name || m.phone || m.email}`}
+                      value={m.role}
+                      onChange={async (e) => {
+                        const nextRole = e.target.value as "dispatcher" | "driver" | "conductor";
+                        try {
+                          await operatorService.updateStaff(m.user_id, { role: nextRole });
+                          toast.success(`Updated role to ${nextRole}`);
+                          onChanged();
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not change role");
+                        }
+                      }}
+                      className="rounded-lg border bg-background px-2.5 py-1.5 text-xs font-semibold"
+                    >
+                      <option value="driver">Driver</option>
+                      <option value="conductor">Conductor</option>
+                      <option value="dispatcher">Dispatcher</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await operatorService.updateStaff(m.user_id, { isActive: !isActive });
+                          toast.success(
+                            isActive
+                              ? `${m.full_name || "Staff"} marked Inactive / On Leave`
+                              : `${m.full_name || "Staff"} reactivated`,
+                          );
+                          onChanged();
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error ? err.message : "Could not update status",
+                          );
+                        }
+                      }}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                        isActive
+                          ? "border-amber-500/50 text-amber-900 hover:bg-amber-50"
+                          : "border-emerald-500/50 text-emerald-800 hover:bg-emerald-50"
+                      }`}
+                    >
+                      {isActive ? "Mark Leave / Inactive" : "Reactivate"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await operatorService.removeStaff(m.user_id);
+                          toast.success("Removed");
+                          onChanged();
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not remove");
+                        }
+                      }}
+                      className="text-xs font-semibold text-destructive underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {m.role !== "owner" && (
+                <div className="mt-3 space-y-1.5 border-t pt-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      This week: <strong className="text-foreground">{tripsCount}</strong> trip
+                      {tripsCount === 1 ? "" : "s"} ·{" "}
+                      <strong className="text-foreground">{hours}h</strong> scheduled
+                      {activeDays.length > 0 ? ` (${activeDays.join(", ")})` : ""}
+                      {recDays > 0 ? ` · ${recDays} recurring day${recDays === 1 ? "" : "s"}` : ""}
+                    </span>
+                    <span
+                      className={`font-bold ${
+                        hours >= 45
+                          ? "text-destructive"
+                          : hours >= 32
+                            ? "text-amber-700"
+                            : "text-emerald-700"
+                      }`}
+                    >
+                      {hours >= 45 ? "High load" : hours >= 32 ? "Moderate" : "Available"}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={`h-full rounded-full transition-all ${loadColor}`}
+                      style={{ width: `${Math.max(tripsCount > 0 ? 4 : 0, loadPct)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
-            {m.role !== "owner" && (
-              <button
-                type="button"
-                onClick={async () => {
-                  await operatorService.removeStaff(m.user_id);
-                  toast.success("Removed");
-                  onChanged();
-                }}
-                className="text-xs font-semibold text-destructive underline"
-              >
-                Remove
-              </button>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -1227,6 +1549,7 @@ const WEEKDAY_FULL = [
 function ScheduleTemplatesPanel({
   drivers,
   conductors,
+  dispatchers,
   vehicles,
   trips,
   focusedTripId,
@@ -1236,6 +1559,7 @@ function ScheduleTemplatesPanel({
 }: {
   drivers: OperatorStaffMember[];
   conductors: OperatorStaffMember[];
+  dispatchers: OperatorStaffMember[];
   vehicles: import("@/services/operator.service").FmsVehicle[];
   trips: import("@/services/operator.service").OperatorTrip[];
   focusedTripId: string | null;
@@ -1248,6 +1572,8 @@ function ScheduleTemplatesPanel({
       status?: string;
       driver_user_id?: string | null;
       conductor_user_id?: string | null;
+      origin_dispatcher_id?: string | null;
+      destination_dispatcher_id?: string | null;
       vehicle_id?: string | null;
       bus_name?: string | null;
       bus_type?: string | null;
@@ -1286,6 +1612,17 @@ function ScheduleTemplatesPanel({
   } | null>(null);
 
   const focusedTrip = focusedTripId ? trips.find((t) => t.id === focusedTripId) : null;
+  const focusedCrewAvailQ = useQuery({
+    queryKey: ["crew-avail-trip", focusedTrip?.id, focusedTrip?.depart_at, focusedTrip?.eta_at],
+    enabled: Boolean(focusedTrip),
+    queryFn: () =>
+      operatorService.getStaffAvailability({
+        departAt: focusedTrip!.depart_at,
+        etaAt: focusedTrip!.eta_at,
+        excludeTripId: focusedTrip!.id,
+      }),
+  });
+  const focusedConflicts = focusedCrewAvailQ.data?.conflicts ?? {};
 
   function openTemplate(tpl: import("@/services/operator.service").ScheduleTemplate) {
     if (selectedTplId === tpl.id) {
@@ -1381,11 +1718,16 @@ function ScheduleTemplatesPanel({
                 className="input mt-1"
               >
                 <option value="">Unassigned</option>
-                {drivers.map((d) => (
-                  <option key={d.user_id} value={d.user_id}>
-                    {d.full_name || d.phone || d.email}
-                  </option>
-                ))}
+                {drivers.map((d) => {
+                  const cf = focusedConflicts[d.user_id];
+                  const isCurrent = focusedTrip.driver_user_id === d.user_id;
+                  return (
+                    <option key={d.user_id} value={d.user_id} disabled={Boolean(cf && !isCurrent)}>
+                      {d.full_name || d.phone || d.email}
+                      {cf && !isCurrent ? ` — ${cf.label}` : ""}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             <label className="font-semibold">
@@ -1398,11 +1740,16 @@ function ScheduleTemplatesPanel({
                 className="input mt-1"
               >
                 <option value="">None (Driver scans QR)</option>
-                {conductors.map((c) => (
-                  <option key={c.user_id} value={c.user_id}>
-                    {c.full_name || c.phone || c.email}
-                  </option>
-                ))}
+                {conductors.map((c) => {
+                  const cf = focusedConflicts[c.user_id];
+                  const isCurrent = focusedTrip.conductor_user_id === c.user_id;
+                  return (
+                    <option key={c.user_id} value={c.user_id} disabled={Boolean(cf && !isCurrent)}>
+                      {c.full_name || c.phone || c.email}
+                      {cf && !isCurrent ? ` — ${cf.label}` : ""}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             <label className="font-semibold">
@@ -1466,6 +1813,40 @@ function ScheduleTemplatesPanel({
                 }
                 className="input mt-1"
               />
+            </label>
+            <label className="font-semibold">
+              Origin Dispatcher
+              <select
+                value={focusedTrip.origin_dispatcher_id ?? ""}
+                onChange={(e) =>
+                  onUpdateTrip(focusedTrip.id, { origin_dispatcher_id: e.target.value || null })
+                }
+                className="input mt-1"
+              >
+                <option value="">Unassigned (any dispatcher)</option>
+                {dispatchers.map((dp) => (
+                  <option key={dp.user_id} value={dp.user_id}>
+                    {dp.full_name || dp.phone || dp.email}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="font-semibold">
+              Destination Dispatcher (after halfway)
+              <select
+                value={focusedTrip.destination_dispatcher_id ?? ""}
+                onChange={(e) =>
+                  onUpdateTrip(focusedTrip.id, { destination_dispatcher_id: e.target.value || null })
+                }
+                className="input mt-1"
+              >
+                <option value="">Unassigned (any dispatcher)</option>
+                {dispatchers.map((dp) => (
+                  <option key={dp.user_id} value={dp.user_id}>
+                    {dp.full_name || dp.phone || dp.email}
+                  </option>
+                ))}
+              </select>
             </label>
           </div>
 
@@ -2199,6 +2580,7 @@ function NewTrip({
   role,
   drivers,
   conductors,
+  dispatchers,
   vehicles,
   onGoToTeam,
   onDone,
@@ -2207,6 +2589,7 @@ function NewTrip({
   role: "owner" | "dispatcher";
   drivers: OperatorStaffMember[];
   conductors: OperatorStaffMember[];
+  dispatchers: OperatorStaffMember[];
   vehicles: import("@/services/operator.service").FmsVehicle[];
   onGoToTeam: () => void;
   onDone: (message?: string, nextTab?: DashTab) => void;
@@ -2241,6 +2624,8 @@ function NewTrip({
   const [amenities, setAmenities] = useState<string[]>(["AC", "USB Charging"]);
   const [driverUserId, setDriverUserId] = useState(drivers[0]?.user_id ?? "");
   const [conductorUserId, setConductorUserId] = useState("");
+  const [originDispatcherId, setOriginDispatcherId] = useState("");
+  const [destinationDispatcherId, setDestinationDispatcherId] = useState("");
   const [selectedVehicleId, setSelectedVehicleId] = useState("");
   const [seatsInput, setSeatsInput] = useState(48);
   const [busTypeInput, setBusTypeInput] = useState("Standard");
@@ -2248,6 +2633,26 @@ function NewTrip({
   const [busy, setBusy] = useState(false);
 
   const resolvedDriverId = driverUserId || drivers[0]?.user_id || "";
+  const onceWindowValid = (() => {
+    if (scheduleMode !== "once" || !departDatetime || !etaDatetime) return null;
+    try {
+      const d = lusakaToIso(departDatetime);
+      const e = lusakaToIso(etaDatetime);
+      return e > d ? { departAt: d, etaAt: e } : null;
+    } catch {
+      return null;
+    }
+  })();
+  const newTripCrewAvailQ = useQuery({
+    queryKey: ["crew-avail-new", onceWindowValid?.departAt, onceWindowValid?.etaAt],
+    enabled: Boolean(onceWindowValid),
+    queryFn: () =>
+      operatorService.getStaffAvailability({
+        departAt: onceWindowValid!.departAt,
+        etaAt: onceWindowValid!.etaAt,
+      }),
+  });
+  const newTripCrewConflicts = newTripCrewAvailQ.data?.conflicts ?? {};
   const stop0Value = stop0Manual
     ? (stops[0]?.time ?? "")
     : scheduleMode === "permanent"
@@ -2275,8 +2680,7 @@ function NewTrip({
   const segSumNgwee = segNgweeList.reduce((acc, x) => acc + x, 0);
   const allSegsPositive = segNgweeList.every((x) => x > 0);
   const segReconciles =
-    serviceMode === "direct_express" ||
-    (masterNgwee > 0 && allSegsPositive && segSumNgwee === masterNgwee);
+    serviceMode === "direct_express" || (masterNgwee > 0 && allSegsPositive);
 
   function autoSplitSegmentsEvenly() {
     if (masterNgwee <= 0) {
@@ -2331,9 +2735,7 @@ function NewTrip({
           return;
         }
         if (serviceMode === "enroute_segmented" && !segReconciles) {
-          toast.error(
-            `Consecutive segment fares (K${(segSumNgwee / 100).toFixed(2)}) must equal the full-route master fare (K${(masterNgwee / 100).toFixed(2)})`,
-          );
+          toast.error("Enter a valid positive fare for every segment and the full-route journey.");
           return;
         }
 
@@ -2440,6 +2842,8 @@ function NewTrip({
             ...(selectedVehicleId ? { vehicleId: selectedVehicleId } : {}),
             driverUserId: scheduleMode === "once" ? resolvedDriverId : null,
             conductorUserId: scheduleMode === "once" ? conductorUserId || null : null,
+            originDispatcherId: scheduleMode === "once" ? originDispatcherId || null : null,
+            destinationDispatcherId: scheduleMode === "once" ? destinationDispatcherId || null : null,
             scheduleMode,
             ...(scheduleMode === "permanent" ? { daysOfWeek, horizonDays: 30 } : {}),
             stops: builtStops,
@@ -2758,11 +3162,15 @@ function NewTrip({
                 className="input mt-1"
               >
                 <option value="">Select driver…</option>
-                {drivers.map((d) => (
-                  <option key={d.user_id} value={d.user_id}>
-                    {d.full_name || d.phone || d.email}
-                  </option>
-                ))}
+                {drivers.map((d) => {
+                  const cf = scheduleMode === "once" ? newTripCrewConflicts[d.user_id] : undefined;
+                  return (
+                    <option key={d.user_id} value={d.user_id} disabled={Boolean(cf)}>
+                      {d.full_name || d.phone || d.email}
+                      {cf ? ` — ${cf.label}` : ""}
+                    </option>
+                  );
+                })}
               </select>
             </label>
             <label className="text-xs font-semibold">
@@ -2774,9 +3182,45 @@ function NewTrip({
                 className="input mt-1"
               >
                 <option value="">None (Driver handles QR boarding)</option>
-                {conductors.map((c) => (
-                  <option key={c.user_id} value={c.user_id}>
-                    {c.full_name || c.phone || c.email}
+                {conductors.map((c) => {
+                  const cf = scheduleMode === "once" ? newTripCrewConflicts[c.user_id] : undefined;
+                  return (
+                    <option key={c.user_id} value={c.user_id} disabled={Boolean(cf)}>
+                      {c.full_name || c.phone || c.email}
+                      {cf ? ` — ${cf.label}` : ""}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+            <label className="text-xs font-semibold">
+              Origin Dispatcher (handles departure &amp; first half)
+              <select
+                disabled={scheduleMode === "permanent"}
+                value={scheduleMode === "once" ? originDispatcherId : ""}
+                onChange={(e) => setOriginDispatcherId(e.target.value)}
+                className="input mt-1"
+              >
+                <option value="">Unassigned (any dispatcher)</option>
+                {dispatchers.map((dp) => (
+                  <option key={dp.user_id} value={dp.user_id}>
+                    {dp.full_name || dp.phone || dp.email}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-semibold">
+              Destination Dispatcher (takes over after halfway point)
+              <select
+                disabled={scheduleMode === "permanent"}
+                value={scheduleMode === "once" ? destinationDispatcherId : ""}
+                onChange={(e) => setDestinationDispatcherId(e.target.value)}
+                className="input mt-1"
+              >
+                <option value="">Unassigned (same / any dispatcher)</option>
+                {dispatchers.map((dp) => (
+                  <option key={dp.user_id} value={dp.user_id}>
+                    {dp.full_name || dp.phone || dp.email}
                   </option>
                 ))}
               </select>
@@ -3077,7 +3521,7 @@ function NewTrip({
             <div className="mt-3 space-y-2 rounded-lg border bg-card p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-bold uppercase text-muted-foreground">
-                  Consecutive Segment Fares (Must equal master fare K{(masterNgwee / 100).toFixed(2)})
+                  Independent Segment Fares (Full-route price: K{(masterNgwee / 100).toFixed(2)})
                 </p>
                 <button
                   type="button"
@@ -3110,12 +3554,10 @@ function NewTrip({
                   </label>
                 ))}
               </div>
-              <p
-                className={`text-xs font-bold ${segReconciles ? "text-emerald-700" : "text-destructive"
-                  }`}
-              >
-                Segment sum: K{(segSumNgwee / 100).toFixed(2)} / Master: K{(masterNgwee / 100).toFixed(2)}{" "}
-                {segReconciles ? "✓ Reconciled" : "(Mismatch — adjust segments or master fare)"}
+              <p className="text-xs text-muted-foreground">
+                Each segment and the full-route fare are priced independently. Full-journey passengers
+                pay K{(masterNgwee / 100).toFixed(2)}; intermediate stops follow origin-priority seat
+                release. (Sum of legs: K{(segSumNgwee / 100).toFixed(2)})
               </p>
             </div>
           </div>

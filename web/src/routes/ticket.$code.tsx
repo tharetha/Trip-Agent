@@ -91,76 +91,72 @@ function Ticket() {
         <Link to="/my-trips">← My Trips</Link>
       </Button>
       <h1 className="mb-5 text-3xl">Your booking</h1>
-      <div className="overflow-hidden rounded-2xl bg-card shadow-lg">
-        <div className="bg-primary p-6 text-primary-foreground">
-          <p className="text-xs uppercase opacity-80">Ticket code</p>
-          <p className="font-display text-4xl tracking-widest">{t.ticket_code}</p>
-          <p className="mt-2 text-sm opacity-90">
-            {t.operator_name} · {t.bus_type}
-            {t.bus_name ? ` · ${t.bus_name}` : ""}
-          </p>
-        </div>
-        <div className="space-y-4 p-6">
-          <div
-            className={`rounded-xl p-3 text-sm font-bold ${
-              t.live_status === "delayed" ? "bg-destructive/10 text-destructive" : "bg-secondary"
-            }`}
-          >
-            Live status: {liveLabel(t.live_status)}
-            {t.delay_minutes > 0 ? ` · ${t.delay_minutes} min late` : ""}
-          </div>
-          <div className="flex justify-between">
-            <div>
-              <p className="text-2xl font-bold">{time(t.depart_at)}</p>
-              <p className="text-sm">{t.origin}</p>
-              <p className="text-xs text-muted-foreground">{day(t.depart_at)}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-2xl font-bold">{time(eta)}</p>
-              <p className="text-sm">{t.destination}</p>
-              <p className="text-xs text-muted-foreground">ETA</p>
-            </div>
-          </div>
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <Item k="Passenger" v={t.passenger_name} />
-            <Item k="Seats" v={seatSummary} />
-            <Item
-              k="Pick-up"
-              v={t.pickup ? `${t.pickup}${t.pickup_time ? " · " + time(t.pickup_time) : ""}` : "Main station"}
-            />
-            <Item k="Drop-off" v={t.dropoff ?? "Main station"} />
-            <Item k="Total" v={kwacha(t.total)} />
-            <Item
-              k="Payment"
-              v={`${paymentLabel(t.payment_method)} · ${
-                t.payment_status === "paid" ? "Paid ✓" : "Awaiting confirmation"
-              }`}
-            />
-          </dl>
-          {t.status === "cancelled" && (
-            <p className="font-bold text-destructive">This booking was cancelled.</p>
-          )}
-          <p className="text-xs text-muted-foreground">
-            Show this code when boarding. Questions? Call {t.operator_name} on {t.operator_phone}.
-          </p>
-        </div>
-      </div>
-
       {t.status === "cancelled" || t.booking?.trips?.status === "cancelled" ? (
         <p className="mt-6 font-semibold text-destructive">
           Cancelled · Digital tickets are not valid.
         </p>
       ) : t.payment_status !== "paid" ? (
-        <section className="mt-6 rounded-lg bg-secondary p-5">
-          <h2 className="text-xl">Awaiting payment confirmation</h2>
-          <p className="mt-2 text-sm">
-            Your seats are booked. QR tickets become available after the operator confirms payment
-            {t.payment_method === "cash" ? " at boarding" : ""}.
-            {t.hold_expires_at && ` Hold expires at ${time(t.hold_expires_at)} if unpaid.`}
-          </p>
-        </section>
+        <>
+          <div className="overflow-hidden rounded-2xl bg-card shadow-lg">
+            <div className="bg-primary p-6 text-primary-foreground">
+              <p className="text-xs uppercase opacity-80">Ticket code</p>
+              <p className="font-display text-4xl tracking-widest">{t.ticket_code}</p>
+              <p className="mt-2 text-sm opacity-90">
+                {t.operator_name} · {t.bus_type}
+                {t.bus_name ? ` · ${t.bus_name}` : ""}
+              </p>
+            </div>
+            <div className="space-y-4 p-6">
+              <div
+                className={`rounded-xl p-3 text-sm font-bold ${
+                  t.live_status === "delayed" ? "bg-destructive/10 text-destructive" : "bg-secondary"
+                }`}
+              >
+                Live status: {liveLabel(t.live_status)}
+                {t.delay_minutes > 0 ? ` · ${t.delay_minutes} min late` : ""}
+              </div>
+              <div className="flex justify-between">
+                <div>
+                  <p className="text-2xl font-bold">{time(t.depart_at)}</p>
+                  <p className="text-sm">{t.origin}</p>
+                  <p className="text-xs text-muted-foreground">{day(t.depart_at)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-2xl font-bold">{time(eta)}</p>
+                  <p className="text-sm">{t.destination}</p>
+                  <p className="text-xs text-muted-foreground">ETA</p>
+                </div>
+              </div>
+              <dl className="grid grid-cols-2 gap-3 text-sm">
+                <Item k="Passenger" v={t.passenger_name} />
+                <Item k="Seats" v={seatSummary} />
+                <Item
+                  k="Pick-up"
+                  v={t.pickup ? `${t.pickup}${t.pickup_time ? " · " + time(t.pickup_time) : ""}` : "Main station"}
+                />
+                <Item k="Drop-off" v={t.dropoff ?? "Main station"} />
+                <Item k="Total" v={kwacha(t.total)} />
+                <Item
+                  k="Payment"
+                  v={`${paymentLabel(t.payment_method)} · Awaiting confirmation`}
+                />
+              </dl>
+              <p className="text-xs text-muted-foreground">
+                Show this code at the Dispatcher desk to pay and unlock your QR pass (you can also pay before trip day). Questions? Call {t.operator_name} on {t.operator_phone}.
+              </p>
+            </div>
+          </div>
+          <section className="mt-6 rounded-lg bg-secondary p-5">
+            <h2 className="text-xl">Awaiting payment confirmation</h2>
+            <p className="mt-2 text-sm">
+              Your seats are booked. QR tickets are generated immediately after the{" "}
+              {t.payment_method === "cash" ? "Dispatcher verifies your cash payment (at boarding or ahead of travel day)" : "payment is confirmed"}.
+              {t.hold_expires_at && ` Hold expires at ${time(t.hold_expires_at)} if unpaid.`}
+            </p>
+          </section>
+        </>
       ) : (
-        <div className="mt-6 space-y-4">
+        <div className="space-y-5">
           {t.booking?.passenger_tickets.map((pt) => (
             <DigitalTicket
               key={pt.id}
@@ -170,13 +166,24 @@ function Ticket() {
                 seat: pt.seat_no,
                 seatCode: pt.seat_code,
                 operator: t.operator_name,
+                busType: t.bus_type,
+                busName: t.bus_name,
                 origin: t.origin,
                 destination: t.destination,
                 depart: t.depart_at,
+                eta,
                 pickup: t.pickup ?? "Main station",
+                pickupTime: t.pickup_time,
                 dropoff: t.dropoff ?? "Main station",
+                total: t.total,
+                paymentMethod: t.payment_method,
+                liveStatus: t.live_status,
+                delayMinutes: t.delay_minutes,
+                operatorPhone: t.operator_phone,
                 token: pt.verification_token,
                 usedAt: pt.used_at,
+                boardingStatus: pt.boarding_status,
+                disembarkedAt: pt.disembarked_at,
               }}
             />
           ))}

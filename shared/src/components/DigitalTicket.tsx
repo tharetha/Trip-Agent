@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { Download, TicketCheck } from "lucide-react";
+import { Download, Printer, Share2, TicketCheck } from "lucide-react";
 import { toast } from "sonner";
-import { day, time } from "../lib/bus";
+import { day, kwacha, liveLabel, paymentLabel, time } from "../lib/bus";
 
 export interface PrintableTicket {
   reference: string;
@@ -10,26 +10,49 @@ export interface PrintableTicket {
   seat: number;
   seatCode?: string | null;
   operator: string;
+  busType?: string | null;
+  busName?: string | null;
   origin: string;
   destination: string;
   depart: string;
+  eta?: string | null;
   pickup: string;
+  pickupTime?: string | null;
   dropoff: string;
+  total?: number | null;
+  paymentMethod?: string | null;
+  liveStatus?: string | null;
+  delayMinutes?: number | null;
+  operatorPhone?: string | null;
   token: string;
   usedAt: string | null;
   boardingStatus?: string | null;
   disembarkedAt?: string | null;
 }
 
+function formatDuration(departIso: string, etaIso?: string | null): string {
+  if (!etaIso) return "";
+  const diffMin = Math.round((Date.parse(etaIso) - Date.parse(departIso)) / 60_000);
+  if (!Number.isFinite(diffMin) || diffMin <= 0) return "";
+  const h = Math.floor(diffMin / 60);
+  const m = diffMin % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h 00m`;
+  return `${h}h ${m}m`;
+}
+
 export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
   const [qr, setQr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const seatDisplay = ticket.seatCode ? `${ticket.seatCode} (#${ticket.seat})` : String(ticket.seat);
+  const durationLabel = formatDuration(ticket.depart, ticket.eta);
+  const canPrint = typeof window !== "undefined" && typeof window.print === "function";
 
   useEffect(() => {
     let active = true;
     QRCode.toDataURL(`TA1:${ticket.token}`, {
-      width: 256,
+      width: 320,
       margin: 2,
       errorCorrectionLevel: "M",
     })
@@ -42,36 +65,76 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
     };
   }, [ticket.token]);
 
+  async function buildPdf() {
+    const { jsPDF } = await import("jspdf");
+    const pdf = new jsPDF();
+    pdf.setFillColor(12, 82, 52);
+    pdf.rect(0, 0, 210, 44, "F");
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(10);
+    pdf.text("TICKET CODE", 20, 16);
+    pdf.setFontSize(26);
+    pdf.text(ticket.reference, 20, 28);
+    pdf.setFontSize(11);
+    const metaLine = [ticket.operator, ticket.busType, ticket.busName].filter(Boolean).join(" · ");
+    pdf.text(metaLine, 20, 37);
+
+    pdf.setTextColor(20, 20, 20);
+    pdf.setFontSize(18);
+    pdf.text(`${time(ticket.depart)}`, 20, 62);
+    pdf.setFontSize(11);
+    pdf.text(ticket.origin, 20, 69);
+    pdf.setFontSize(9);
+    pdf.text(day(ticket.depart), 20, 75);
+
+    if (ticket.eta) {
+      pdf.setDrawColor(140, 140, 140);
+      pdf.setLineDashPattern([2, 2], 0);
+      pdf.line(58, 60, 148, 60);
+      pdf.setLineDashPattern([], 0);
+      if (durationLabel) {
+        pdf.setFontSize(9);
+        pdf.text(durationLabel, 103, 57, { align: "center" });
+      }
+      pdf.setFontSize(18);
+      pdf.text(`${time(ticket.eta)}`, 190, 62, { align: "right" });
+      pdf.setFontSize(11);
+      pdf.text(ticket.destination, 190, 69, { align: "right" });
+      pdf.setFontSize(9);
+      pdf.text("ETA", 190, 75, { align: "right" });
+    }
+
+    pdf.setFontSize(11);
+    let y = 92;
+    const rows = [
+      `Passenger: ${ticket.passenger}`,
+      `Seat: ${seatDisplay}`,
+      `Pick-up: ${ticket.pickup}${ticket.pickupTime ? ` · ${time(ticket.pickupTime)}` : ""}`,
+      `Drop-off: ${ticket.dropoff}`,
+      ...(ticket.total != null ? [`Total: ${kwacha(ticket.total)}`] : []),
+      `Payment: ${ticket.paymentMethod ? paymentLabel(ticket.paymentMethod) : "Confirmed"} · Paid`,
+      ticket.disembarkedAt || ticket.boardingStatus === "disembarked"
+        ? "Status: DISEMBARKED · JOURNEY COMPLETED"
+        : ticket.usedAt
+          ? "Status: BOARDED · KEEP QR FOR DISEMBARK SCAN"
+          : "Status: Payment confirmed · Ready to board",
+    ];
+    rows.forEach((row) => {
+      const lines = pdf.splitTextToSize(row, 170) as string[];
+      pdf.text(lines, 20, y);
+      y += lines.length * 7 + 2;
+    });
+
+    if (qr) {
+      pdf.addImage(qr, "PNG", 65, y + 6, 80, 80);
+    }
+    return pdf;
+  }
+
   async function download() {
     setBusy(true);
     try {
-      const { jsPDF } = await import("jspdf");
-      const pdf = new jsPDF();
-      pdf.setFontSize(24);
-      pdf.text("Trip Agent | Digital ticket", 20, 25);
-      pdf.setFontSize(12);
-      const rows = [
-        `Booking reference: ${ticket.reference}`,
-        `Passenger: ${ticket.passenger}`,
-        `Seat: ${seatDisplay}`,
-        `Operator: ${ticket.operator}`,
-        `${ticket.origin} to ${ticket.destination}`,
-        `Departure: ${day(ticket.depart)} ${time(ticket.depart)} (Zambia time)`,
-        `Boarding: ${ticket.pickup}`,
-        `Drop-off: ${ticket.dropoff}`,
-        ticket.disembarkedAt || ticket.boardingStatus === "disembarked"
-          ? "DISEMBARKED · JOURNEY COMPLETED"
-          : ticket.usedAt
-            ? "BOARDED · KEEP QR FOR DISEMBARK SCAN"
-            : "Payment confirmed | Present at boarding",
-      ];
-      let y = 42;
-      rows.forEach((row) => {
-        const lines = pdf.splitTextToSize(row, 170) as string[];
-        pdf.text(lines, 20, y);
-        y += lines.length * 7 + 3;
-      });
-      pdf.addImage(qr, "PNG", 65, y + 5, 80, 80);
+      const pdf = await buildPdf();
       pdf.save(`Trip-Agent-${ticket.reference}-seat-${ticket.seatCode ?? ticket.seat}.pdf`);
     } catch {
       toast.error("Ticket download failed. Please try again.");
@@ -80,48 +143,205 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
     }
   }
 
+  async function shareTicket() {
+    if (!qr) return;
+    setSharing(true);
+    try {
+      const shareText = [
+        `Trip Agent Boarding Pass · ${ticket.reference}`,
+        `Passenger: ${ticket.passenger}`,
+        `Seat: ${seatDisplay}`,
+        `${ticket.origin} → ${ticket.destination}`,
+        `Depart: ${day(ticket.depart)} ${time(ticket.depart)}${ticket.eta ? ` → ${time(ticket.eta)} (${durationLabel})` : ""}`,
+        `Pick-up: ${ticket.pickup}`,
+        `Drop-off: ${ticket.dropoff}`,
+        `Operator: ${ticket.operator}`,
+      ].join("\n");
+
+      const pdf = await buildPdf();
+      const blob = pdf.output("blob");
+      const fileName = `Trip-Agent-${ticket.reference}-seat-${ticket.seatCode ?? ticket.seat}.pdf`;
+      const file = new File([blob], fileName, { type: "application/pdf" });
+
+      if (typeof navigator !== "undefined" && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({
+          title: `Trip Agent Ticket ${ticket.reference}`,
+          text: shareText,
+          files: [file],
+        });
+        return;
+      }
+
+      if (typeof navigator !== "undefined" && navigator.share) {
+        await navigator.share({
+          title: `Trip Agent Ticket ${ticket.reference}`,
+          text: shareText,
+        });
+        return;
+      }
+
+      // Fallback: download PDF and copy details
+      pdf.save(fileName);
+      await navigator.clipboard?.writeText(shareText);
+      toast.success("PDF downloaded & ticket details copied for sharing.");
+    } catch (err) {
+      if ((err as { name?: string })?.name !== "AbortError") {
+        toast.error("Could not share ticket. Try Download PDF instead.");
+      }
+    } finally {
+      setSharing(false);
+    }
+  }
+
+  const busMeta = [ticket.operator, ticket.busType, ticket.busName].filter(Boolean).join(" · ");
+
   return (
-    <article className="rounded-lg border bg-card p-5">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase text-muted-foreground">Passenger ticket</p>
-          <h3 className="mt-1 text-xl">
-            Seat {seatDisplay} · {ticket.passenger}
-          </h3>
+    <article className="overflow-hidden rounded-2xl border bg-card shadow-lg print:shadow-none">
+      {/* Header matching raw ticket design */}
+      <div className="bg-primary p-5 text-primary-foreground">
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <p className="text-[11px] uppercase tracking-wider opacity-80">Ticket code</p>
+            <p className="font-display text-3xl tracking-widest sm:text-4xl">{ticket.reference}</p>
+            <p className="mt-1.5 text-xs opacity-90 sm:text-sm">{busMeta}</p>
+          </div>
+          <TicketCheck className="size-7 shrink-0 opacity-90" />
         </div>
-        <TicketCheck className="size-6 text-primary" />
       </div>
-      <div className="mt-4 flex flex-col items-center gap-3">
-        {qr ? (
-          <img
-            src={qr}
-            width={192}
-            height={192}
-            alt={`Boarding QR for seat ${seatDisplay}`}
-            className="rounded-md"
-          />
-        ) : (
-          <p>Preparing QR…</p>
+
+      <div className="space-y-4 p-5 sm:p-6">
+        {ticket.liveStatus && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs font-bold sm:text-sm ${
+              ticket.liveStatus === "delayed" ? "bg-destructive/10 text-destructive" : "bg-secondary"
+            }`}
+          >
+            Live status: {liveLabel(ticket.liveStatus)}
+            {(ticket.delayMinutes ?? 0) > 0 ? ` · ${ticket.delayMinutes} min late` : ""}
+          </div>
         )}
-        <p className="text-sm font-semibold">
-          {ticket.disembarkedAt || ticket.boardingStatus === "disembarked"
-            ? "Disembarked · Journey completed"
-            : ticket.usedAt
-              ? "Boarded · Keep QR ready for disembarkation scan"
-              : "Payment confirmed · Ready to board"}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          Keep this ticket private. Present this QR at boarding and when disembarking on enroute services.
-        </p>
-        <button
-          type="button"
-          onClick={download}
-          disabled={!qr || busy}
-          className="inline-flex items-center gap-2 rounded-md border bg-background px-4 py-2 text-sm font-semibold hover:bg-accent/10 disabled:opacity-50"
-        >
-          <Download className="size-4" />
-          {busy ? "Preparing PDF…" : "Download PDF"}
-        </button>
+
+        {/* Departure — dotted timeline with duration — Arrival */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="shrink-0">
+            <p className="text-2xl font-bold leading-none">{time(ticket.depart)}</p>
+            <p className="mt-1 text-sm font-medium">{ticket.origin}</p>
+            <p className="text-xs text-muted-foreground">{day(ticket.depart)}</p>
+          </div>
+
+          <div className="flex flex-1 flex-col items-center px-1">
+            {durationLabel && (
+              <span className="mb-1 whitespace-nowrap rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-bold text-foreground">
+                {durationLabel}
+              </span>
+            )}
+            <div className="flex w-full items-center">
+              <span className="size-2 shrink-0 rounded-full bg-primary" />
+              <div className="mx-1 flex-1 border-t-2 border-dotted border-muted-foreground/60" />
+              <span className="size-2 shrink-0 rounded-full border-2 border-primary bg-background" />
+            </div>
+          </div>
+
+          <div className="shrink-0 text-right">
+            <p className="text-2xl font-bold leading-none">
+              {ticket.eta ? time(ticket.eta) : "—"}
+            </p>
+            <p className="mt-1 text-sm font-medium">{ticket.destination}</p>
+            <p className="text-xs text-muted-foreground">ETA</p>
+          </div>
+        </div>
+
+        {/* Details grid */}
+        <dl className="grid grid-cols-2 gap-3 border-t pt-4 text-sm">
+          <div>
+            <dt className="text-[11px] uppercase text-muted-foreground">Passenger</dt>
+            <dd className="font-semibold">{ticket.passenger}</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] uppercase text-muted-foreground">Seat</dt>
+            <dd className="font-semibold">{seatDisplay}</dd>
+          </div>
+          <div>
+            <dt className="text-[11px] uppercase text-muted-foreground">Pick-up</dt>
+            <dd className="font-semibold">
+              {ticket.pickup}
+              {ticket.pickupTime ? ` · ${time(ticket.pickupTime)}` : ""}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] uppercase text-muted-foreground">Drop-off</dt>
+            <dd className="font-semibold">{ticket.dropoff}</dd>
+          </div>
+          {ticket.total != null && (
+            <div>
+              <dt className="text-[11px] uppercase text-muted-foreground">Total</dt>
+              <dd className="font-semibold">{kwacha(ticket.total)}</dd>
+            </div>
+          )}
+          <div>
+            <dt className="text-[11px] uppercase text-muted-foreground">Payment</dt>
+            <dd className="font-semibold text-emerald-700">
+              {ticket.paymentMethod ? paymentLabel(ticket.paymentMethod) : "Confirmed"} · Paid ✓
+            </dd>
+          </div>
+        </dl>
+
+        {/* Scannable QR directly beneath details */}
+        <div className="flex flex-col items-center gap-2.5 border-t border-dashed pt-5">
+          {qr ? (
+            <img
+              src={qr}
+              width={200}
+              height={200}
+              alt={`Boarding QR for seat ${seatDisplay}`}
+              className="rounded-xl border bg-white p-2 shadow-sm"
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">Preparing QR…</p>
+          )}
+          <p className="text-center text-sm font-semibold">
+            {ticket.disembarkedAt || ticket.boardingStatus === "disembarked"
+              ? "Disembarked · Journey completed"
+              : ticket.usedAt
+                ? "Boarded · Keep QR ready for disembarkation scan"
+                : "Payment confirmed · Ready to board"}
+          </p>
+          <p className="text-center text-xs text-muted-foreground">
+            Present this QR when boarding (and disembarking on enroute trips).
+            {ticket.operatorPhone ? ` Questions? Call ${ticket.operator} on ${ticket.operatorPhone}.` : ""}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap justify-center gap-2 pt-1 print:hidden">
+          <button
+            type="button"
+            onClick={shareTicket}
+            disabled={!qr || sharing}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            <Share2 className="size-3.5" />
+            {sharing ? "Preparing…" : "Share Ticket"}
+          </button>
+          <button
+            type="button"
+            onClick={download}
+            disabled={!qr || busy}
+            className="inline-flex items-center gap-1.5 rounded-xl border bg-background px-4 py-2 text-xs font-semibold hover:bg-accent/10 disabled:opacity-50"
+          >
+            <Download className="size-3.5" />
+            {busy ? "Preparing PDF…" : "Download PDF"}
+          </button>
+          {canPrint && (
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-xl border bg-background px-4 py-2 text-xs font-semibold hover:bg-accent/10"
+            >
+              <Printer className="size-3.5" />
+              Print
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );

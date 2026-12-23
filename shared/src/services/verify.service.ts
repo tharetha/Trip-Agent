@@ -14,6 +14,7 @@ export interface VerifyTripOption {
   depart_at: string;
   eta_at: string;
   live_status: string;
+  fms_status?: string;
   seats_total: number;
   service_mode?: "enroute_segmented" | "direct_express";
   current_stop_sequence?: number;

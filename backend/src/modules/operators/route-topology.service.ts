@@ -233,13 +233,6 @@ export async function provisionRouteAndPublishedFareTx(
       }
     }
 
-    const sumNgwee = resolvedLegs.reduce((acc, l) => acc + l.ngwee, 0);
-    if (sumNgwee !== masterNgwee) {
-      throw new BadRequestError(
-        `Consecutive segment fares total K${(sumNgwee / 100).toFixed(2)} must equal the full-route master fare K${(masterNgwee / 100).toFixed(2)}`,
-      );
-    }
-
     for (const leg of resolvedLegs) {
       if (leg.to !== leg.from + 1) {
         throw new BadRequestError("Segment fares must be defined between consecutive stops (i -> i+1)");

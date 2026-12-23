@@ -101,6 +101,23 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
 
   const selectedTripObj = q.data?.find((t) => t.id === trip);
   const isEnroute = selectedTripObj?.service_mode === "enroute_segmented";
+  const todayZm = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Lusaka" });
+  const selectedDepartDateZm = selectedTripObj
+    ? new Date(selectedTripObj.depart_at).toLocaleDateString("en-CA", {
+        timeZone: "Africa/Lusaka",
+      })
+    : "";
+  const isSelectedTripToday =
+    Boolean(selectedTripObj) &&
+    (selectedDepartDateZm === todayZm || selectedTripObj?.fms_status === "EN_ROUTE");
+  const isSelectedTripBoardingReady =
+    Boolean(selectedTripObj) &&
+    isSelectedTripToday &&
+    (selectedTripObj?.fms_status === "AT_DEPARTURE_STATION" ||
+      selectedTripObj?.fms_status === "EN_ROUTE" ||
+      selectedTripObj?.live_status === "boarding" ||
+      selectedTripObj?.live_status === "departed");
+  const qrGateLocked = Boolean(trip && selectedTripObj && !isSelectedTripBoardingReady);
 
   const liveManifestQ = useQuery({
     queryKey: ["live-manifest", trip, stopSeq],
@@ -445,10 +462,22 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
         </div>
       )}
 
+      {qrGateLocked && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-50 p-3.5 text-xs text-amber-950">
+          <p className="font-bold">QR Boarding Locked for This Trip</p>
+          <p className="mt-1">
+            QR scanning only opens on the <strong>trip day</strong> once the trip is flagged{" "}
+            <strong>At Departure Station</strong> (current status:{" "}
+            <strong>{selectedTripObj?.fms_status || selectedTripObj?.live_status}</strong>). You can
+            still cache the offline manifest ahead of time below.
+          </p>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
-          disabled={!trip || busy}
+          disabled={!trip || busy || qrGateLocked}
           onClick={() => {
             setScanning(!scanning);
             setResult(null);
@@ -497,7 +526,7 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
           QR token
           <textarea
             aria-label="QR token"
-            disabled={busy || scanning}
+            disabled={busy || scanning || qrGateLocked}
             value={raw}
             onChange={(e) => {
               setRaw(e.target.value);
@@ -511,7 +540,7 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
           />
         </label>
         <button
-          disabled={!trip || busy || scanning || !raw}
+          disabled={!trip || busy || scanning || !raw || qrGateLocked}
           type="submit"
           className="inline-flex items-center gap-2 rounded-xl border bg-background px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
         >

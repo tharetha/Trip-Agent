@@ -42,6 +42,12 @@ export interface OperatorTrip {
   driver_name?: string | null;
   conductor_user_id: string | null;
   conductor_name?: string | null;
+  origin_dispatcher_id?: string | null;
+  origin_dispatcher_name?: string | null;
+  destination_dispatcher_id?: string | null;
+  destination_dispatcher_name?: string | null;
+  halfway_handed_over_at?: string | null;
+  vehicle_fleet_status?: string | null;
   active_started_at: string | null;
   active_ended_at: string | null;
   gps_latitude: number | null;
@@ -113,10 +119,15 @@ export interface OperatorBooking {
 export interface OperatorStaffMember {
   user_id: string;
   role: OperatorStaffRole;
+  is_active: boolean;
   full_name: string | null;
   email: string | null;
   phone: string | null;
   created_at: string;
+  weekly_trips_count?: number;
+  weekly_hours?: number;
+  weekly_days?: number[];
+  recurring_days_count?: number;
 }
 
 export interface ScheduleDayAssignment {
@@ -326,12 +337,66 @@ export interface ReconciliationLedger {
   }[];
 }
 
+export interface OperatorAlertMessage {
+  id: string;
+  trip_id: string;
+  sender_role: string;
+  message: string;
+  message_kind: string;
+  escalated_to_operator: boolean;
+  created_at: string;
+  origin: string;
+  destination: string;
+  depart_at: string;
+  bus_name: string | null;
+}
+
+export interface OperatorAlertsPayload {
+  unreadMessagesCount: number;
+  recentMessages: OperatorAlertMessage[];
+  breakdownTrips: {
+    trip_id: string;
+    origin: string;
+    destination: string;
+    depart_at: string;
+    bus_name: string | null;
+    vehicle_id: string;
+    registration_no: string;
+    fms_status: string;
+  }[];
+  openBreakdownsCount: number;
+}
+
+export interface BookingLookupResult {
+  id: string;
+  ticket_code: string;
+  trip_id: string;
+  passenger_name: string;
+  phone: string;
+  seats: number;
+  seat_codes: string[];
+  passengers: { seatNo?: number; name?: string; phone?: string }[];
+  total: number;
+  payment_method: string;
+  payment_status: string;
+  status: string;
+  origin: string;
+  destination: string;
+  depart_at: string;
+  bus_name: string | null;
+  bus_type: string;
+  issued_qr_count: number;
+}
+
 export interface DispatchMessage {
   id: string;
   trip_id: string;
   sender_id: string;
   sender_role: string;
   message: string;
+  message_kind?: string;
+  target_audience?: "crew" | "operator" | "both";
+  escalated_to_operator?: boolean;
   created_at: string;
 }
 
@@ -381,6 +446,8 @@ export const operatorService = {
     amenities?: string[];
     driverUserId?: string | null;
     conductorUserId?: string | null;
+    originDispatcherId?: string | null;
+    destinationDispatcherId?: string | null;
     scheduleMode?: "once" | "permanent";
     daysOfWeek?: number[];
     horizonDays?: number;
@@ -413,6 +480,8 @@ export const operatorService = {
       status?: string;
       driver_user_id?: string | null;
       conductor_user_id?: string | null;
+      origin_dispatcher_id?: string | null;
+      destination_dispatcher_id?: string | null;
       vehicle_id?: string | null;
       bus_name?: string | null;
       bus_type?: string | null;
@@ -487,6 +556,38 @@ export const operatorService = {
       method: "POST",
       body: JSON.stringify(input),
     });
+  },
+
+  updateStaff(
+    userId: string,
+    patch: { role?: "dispatcher" | "driver" | "conductor"; isActive?: boolean },
+  ): Promise<{ ok: true }> {
+    return apiFetch<{ ok: true }>(`/operator/staff/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  getStaffAvailability(params: {
+    dayOfWeek?: number;
+    departTimeLocal?: string;
+    durationMinutes?: number;
+    departAt?: string;
+    etaAt?: string;
+    excludeTripId?: string;
+    excludeTemplateId?: string;
+  }): Promise<{
+    conflicts: Record<string, { kind: "inactive" | "schedule" | "trip"; label: string }>;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.dayOfWeek) qs.set("dayOfWeek", String(params.dayOfWeek));
+    if (params.departTimeLocal) qs.set("departTimeLocal", params.departTimeLocal);
+    if (params.durationMinutes) qs.set("durationMinutes", String(params.durationMinutes));
+    if (params.departAt) qs.set("departAt", params.departAt);
+    if (params.etaAt) qs.set("etaAt", params.etaAt);
+    if (params.excludeTripId) qs.set("excludeTripId", params.excludeTripId);
+    if (params.excludeTemplateId) qs.set("excludeTemplateId", params.excludeTemplateId);
+    return apiFetch(`/operator/staff/availability?${qs.toString()}`);
   },
 
   removeStaff(userId: string): Promise<{ ok: true }> {
@@ -587,12 +688,23 @@ export const operatorService = {
     return data.messages;
   },
 
-  sendDispatchMessage(tripId: string, message: string): Promise<{ id: string; created_at: string }> {
+  sendDispatchMessage(
+    tripId: string,
+    message: string,
+    options?: {
+      messageKind?: "radio" | "emergency" | "breakdown" | "escalation";
+      targetAudience?: "crew" | "operator" | "both";
+    },
+  ): Promise<{ id: string; created_at: string }> {
     return apiFetch<{ id: string; created_at: string }>(
       `/operator/trips/${encodeURIComponent(tripId)}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({
+          message,
+          ...(options?.messageKind ? { messageKind: options.messageKind } : {}),
+          ...(options?.targetAudience ? { targetAudience: options.targetAudience } : {}),
+        }),
       },
     );
   },
@@ -728,11 +840,56 @@ export const operatorService = {
 
   resolveMaintenanceRecord(
     id: string,
-    input: { costZmw?: number; releaseVehicle: boolean; notes?: string },
-  ): Promise<{ ok: true }> {
+    input: {
+      costZmw?: number;
+      releaseVehicle: boolean;
+      decisionOutcome?: "minor_resolved" | "major_maintenance";
+      notes?: string;
+    },
+  ): Promise<{ ok: true; decisionOutcome?: "minor_resolved" | "major_maintenance" }> {
     return apiFetch(`/operator/fms/maintenance/${encodeURIComponent(id)}/resolve`, {
       method: "POST",
       body: JSON.stringify(input),
+    });
+  },
+
+  getAlerts(): Promise<OperatorAlertsPayload> {
+    return apiFetch<OperatorAlertsPayload>("/operator/alerts");
+  },
+
+  acknowledgeMessage(id: string): Promise<{ ok: true }> {
+    return apiFetch(`/operator/messages/${encodeURIComponent(id)}/acknowledge`, {
+      method: "POST",
+    });
+  },
+
+  acknowledgeAllMessages(): Promise<{ ok: true }> {
+    return apiFetch("/operator/messages/acknowledge-all", {
+      method: "POST",
+    });
+  },
+
+  escalateMessage(id: string): Promise<{ ok: true }> {
+    return apiFetch(`/operator/messages/${encodeURIComponent(id)}/escalate`, {
+      method: "POST",
+    });
+  },
+
+  async lookupBookingByCode(code: string): Promise<BookingLookupResult> {
+    const data = await apiFetch<{ booking: BookingLookupResult }>(
+      `/operator/bookings/lookup/${encodeURIComponent(code.trim().toUpperCase())}`,
+    );
+    return data.booking;
+  },
+
+  confirmCashBooking(bookingId: string): Promise<{
+    ok: true;
+    alreadyPaid: boolean;
+    ticketCode: string;
+    qrCount: number;
+  }> {
+    return apiFetch(`/operator/bookings/${encodeURIComponent(bookingId)}/confirm-cash`, {
+      method: "POST",
     });
   },
 

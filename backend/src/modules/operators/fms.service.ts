@@ -611,17 +611,27 @@ export async function executeCrewFmsTransition(
             vehicle_id: string | null;
             driver_user_id: string | null;
             conductor_user_id: string | null;
+            origin_dispatcher_id: string | null;
+            destination_dispatcher_id: string | null;
+            halfway_handed_over_at: string | null;
+            depart_date_zm: string;
+            today_zm: string;
             origin: string;
             destination: string;
             distance_km: string | number | null;
             fms_status: TripFmsStatus;
             start_odometer_km: string | number | null;
             vehicle_odo: string | number | null;
+            vehicle_fleet_status: string | null;
         }[]>`
       SELECT
         t.id, t.operator_id, t.vehicle_id, t.driver_user_id, t.conductor_user_id,
+        t.origin_dispatcher_id, t.destination_dispatcher_id, t.halfway_handed_over_at,
+        to_char(t.depart_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS depart_date_zm,
+        to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS today_zm,
         t.origin, t.destination, t.distance_km, t.fms_status, t.start_odometer_km,
-        v.current_odometer_km AS vehicle_odo
+        v.current_odometer_km AS vehicle_odo,
+        v.fleet_status AS vehicle_fleet_status
       FROM public.trips t
       LEFT JOIN public.vehicles v ON v.id = t.vehicle_id
       WHERE t.id = ${input.tripId}::uuid
@@ -637,6 +647,42 @@ export async function executeCrewFmsTransition(
     `;
         const memberRole = memRows[0]?.role;
         if (!memberRole) throw new ForbiddenError("Not authorized for this operator trip");
+
+        // Block any operational transitions on a bus locked in maintenance
+        if (trip.vehicle_fleet_status === "IN_MAINTENANCE") {
+            throw new BadRequestError("This bus is currently locked IN_MAINTENANCE. Swap the bus or resolve maintenance first.");
+        }
+
+        // Only assigned staff can update status, and strictly for same-day (or already EN_ROUTE) trips
+        const isAssigned =
+            trip.driver_user_id === userId ||
+            trip.conductor_user_id === userId ||
+            trip.origin_dispatcher_id === userId ||
+            trip.destination_dispatcher_id === userId;
+        if (memberRole !== "owner" && !isAssigned) {
+            throw new ForbiddenError("You can only change status for trips assigned to you");
+        }
+        if (memberRole !== "owner" && trip.fms_status !== "EN_ROUTE" && trip.depart_date_zm !== trip.today_zm) {
+            throw new BadRequestError("You can only change status for today's departures");
+        }
+
+        // When dispatchers are assigned, drivers only update intermediate stops (advance_trip_stop),
+        // not the departure/en-route/arrived terminal status.
+        if (memberRole === "driver" && (trip.origin_dispatcher_id || trip.destination_dispatcher_id)) {
+            throw new ForbiddenError("Departure, boarding, and arrival statuses are managed by the assigned Dispatcher. Use intermediate stop controls for enroute stops.");
+        }
+
+        // Dual-dispatcher control boundaries:
+        // Origin dispatcher controls AT_DEPARTURE_STATION & EN_ROUTE.
+        // Destination dispatcher controls ARRIVED (after halfway handover).
+        if (memberRole === "dispatcher" && trip.origin_dispatcher_id && trip.destination_dispatcher_id) {
+            if ((input.targetState === "AT_DEPARTURE_STATION" || input.targetState === "EN_ROUTE") && trip.origin_dispatcher_id !== userId) {
+                throw new ForbiddenError("Only the assigned Origin Dispatcher can manage departure station and boarding status");
+            }
+            if (input.targetState === "ARRIVED" && trip.destination_dispatcher_id !== userId) {
+                throw new ForbiddenError("Only the assigned Destination Dispatcher can mark arrival");
+            }
+        }
 
         const prev = trip.fms_status;
         let varianceFlagged = false;
@@ -1059,6 +1105,208 @@ export async function findWeeklyVehicleConflictsTx(
         }
     }
 
+    return conflicts;
+}
+
+export interface CrewWindowConflict {
+    kind: "inactive" | "schedule" | "trip";
+    label: string;
+}
+
+/**
+ * Checks which operator drivers/conductors conflict with a recurring weekly slot
+ * (weekday 1=Mon..7=Sun, local departure HH:MM, durationMinutes) including
+ * a 30-minute turnaround buffer and overnight/Sunday->Monday wrap-around.
+ */
+export async function findWeeklyCrewConflictsTx(
+    tx: TxClient,
+    params: {
+        operatorId: string;
+        dayOfWeek: number;
+        departTimeLocal: string;
+        durationMinutes: number;
+        excludeTemplateId?: string | null;
+        role?: "driver" | "conductor";
+        userId?: string | null;
+    },
+): Promise<Map<string, CrewWindowConflict>> {
+    const conflicts = new Map<string, CrewWindowConflict>();
+    const targetStart = (params.dayOfWeek - 1) * 1440 + parseTimeToMinutes(params.departTimeLocal);
+    const targetDur = Math.max(15, params.durationMinutes);
+    const roleFilter = params.role ?? null;
+
+    // 1. Inactive staff (on leave / sick)
+    const inactiveRows = await tx<{ user_id: string; full_name: string | null }[]>`
+      SELECT m.user_id, p.full_name
+      FROM public.operator_members m
+      LEFT JOIN public.profiles p ON p.id = m.user_id
+      WHERE m.operator_id = ${params.operatorId}::uuid
+        AND m.is_active = false
+        AND (${roleFilter}::text IS NULL OR m.role::text = ${roleFilter})
+        AND (${params.userId ?? null}::uuid IS NULL OR m.user_id = ${params.userId ?? null}::uuid)
+    `;
+    for (const row of inactiveRows) {
+        conflicts.set(row.user_id, {
+            kind: "inactive",
+            label: "Inactive / On Leave",
+        });
+    }
+
+    // 2. Conflicting active recurring weekday schedule assignments
+    const dayRows = await tx<{
+        crew_id: string;
+        day_of_week: number;
+        origin: string;
+        destination: string;
+        depart_time_local: string;
+        duration_minutes: number;
+    }[]>`
+      SELECT
+        CASE WHEN ${roleFilter} = 'conductor' THEN da.conductor_user_id ELSE da.driver_user_id END AS crew_id,
+        da.day_of_week,
+        st.origin,
+        st.destination,
+        st.depart_time_local,
+        st.duration_minutes
+      FROM public.schedule_template_day_assignments da
+      JOIN public.schedule_templates st ON st.id = da.schedule_template_id
+      WHERE st.operator_id = ${params.operatorId}::uuid
+        AND st.active = true
+        AND da.active = true
+        AND (
+          CASE WHEN ${roleFilter} = 'conductor' THEN da.conductor_user_id ELSE da.driver_user_id END
+        ) IS NOT NULL
+        AND (
+          ${params.userId ?? null}::uuid IS NULL
+          OR CASE WHEN ${roleFilter} = 'conductor' THEN da.conductor_user_id ELSE da.driver_user_id END = ${params.userId ?? null}::uuid
+        )
+        AND NOT (
+          ${params.excludeTemplateId ?? null}::uuid IS NOT NULL
+          AND da.schedule_template_id = ${params.excludeTemplateId ?? null}::uuid
+          AND da.day_of_week = ${params.dayOfWeek}
+        )
+    `;
+    const dayNames = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    for (const row of dayRows) {
+        if (!row.crew_id || conflicts.has(row.crew_id)) continue;
+        const rowMinOfDay = parseTimeToMinutes(row.depart_time_local);
+        const rowStart = (row.day_of_week - 1) * 1440 + rowMinOfDay;
+        if (weeklyRangesOverlap(targetStart, targetDur, rowStart, row.duration_minutes)) {
+            const endClock = formatEndClock(rowMinOfDay, row.duration_minutes);
+            conflicts.set(row.crew_id, {
+                kind: "schedule",
+                label: `Busy ${dayNames[row.day_of_week] ?? ""} ${row.depart_time_local}–${endClock} (${row.origin} → ${row.destination})`,
+            });
+        }
+    }
+
+    // 3. Conflicting upcoming trips
+    const tripRows = await tx<{
+        crew_id: string;
+        origin: string;
+        destination: string;
+        isodow: number;
+        depart_min: number;
+        duration_min: number;
+        depart_label: string;
+        eta_label: string;
+    }[]>`
+      SELECT
+        CASE WHEN ${roleFilter} = 'conductor' THEN t.conductor_user_id ELSE t.driver_user_id END AS crew_id,
+        t.origin,
+        t.destination,
+        EXTRACT(ISODOW FROM (t.depart_at AT TIME ZONE 'Africa/Lusaka'))::int AS isodow,
+        (
+          EXTRACT(HOUR FROM (t.depart_at AT TIME ZONE 'Africa/Lusaka'))::int * 60
+          + EXTRACT(MINUTE FROM (t.depart_at AT TIME ZONE 'Africa/Lusaka'))::int
+        ) AS depart_min,
+        greatest(15, round(EXTRACT(EPOCH FROM (t.eta_at - t.depart_at)) / 60.0)::int) AS duration_min,
+        to_char(t.depart_at AT TIME ZONE 'Africa/Lusaka', 'Dy DD Mon HH24:MI') AS depart_label,
+        to_char(t.eta_at AT TIME ZONE 'Africa/Lusaka', 'HH24:MI') AS eta_label
+      FROM public.trips t
+      WHERE t.operator_id = ${params.operatorId}::uuid
+        AND (
+          CASE WHEN ${roleFilter} = 'conductor' THEN t.conductor_user_id ELSE t.driver_user_id END
+        ) IS NOT NULL
+        AND t.status IN ('scheduled', 'draft')
+        AND t.fms_status NOT IN ('ARRIVED', 'CANCELLED')
+        AND t.depart_at > now()
+        AND (
+          ${params.userId ?? null}::uuid IS NULL
+          OR CASE WHEN ${roleFilter} = 'conductor' THEN t.conductor_user_id ELSE t.driver_user_id END = ${params.userId ?? null}::uuid
+        )
+        AND (
+          ${params.excludeTemplateId ?? null}::uuid IS NULL
+          OR t.schedule_template_id IS DISTINCT FROM ${params.excludeTemplateId ?? null}::uuid
+        )
+    `;
+    for (const tr of tripRows) {
+        if (!tr.crew_id || conflicts.has(tr.crew_id)) continue;
+        const trStart = (tr.isodow - 1) * 1440 + tr.depart_min;
+        if (weeklyRangesOverlap(targetStart, targetDur, trStart, tr.duration_min)) {
+            conflicts.set(tr.crew_id, {
+                kind: "trip",
+                label: `Busy ${tr.depart_label}–${tr.eta_label} (${tr.origin} → ${tr.destination})`,
+            });
+        }
+    }
+
+    return conflicts;
+}
+
+export async function findDateWindowCrewConflictsTx(
+    tx: TxClient,
+    params: {
+        operatorId: string;
+        departAtIso: string;
+        etaAtIso: string;
+        excludeTripId?: string | null;
+    },
+): Promise<Map<string, CrewWindowConflict>> {
+    const conflicts = new Map<string, CrewWindowConflict>();
+
+    const inactiveRows = await tx<{ user_id: string }[]>`
+      SELECT user_id FROM public.operator_members
+      WHERE operator_id = ${params.operatorId}::uuid AND is_active = false
+    `;
+    for (const r of inactiveRows) {
+        conflicts.set(r.user_id, { kind: "inactive", label: "Inactive / On Leave" });
+    }
+
+    const tripRows = await tx<{
+        crew_id: string;
+        origin: string;
+        destination: string;
+        depart_label: string;
+        eta_label: string;
+    }[]>`
+      SELECT
+        crew_id,
+        origin,
+        destination,
+        to_char(depart_at AT TIME ZONE 'Africa/Lusaka', 'Dy DD Mon HH24:MI') AS depart_label,
+        to_char(eta_at AT TIME ZONE 'Africa/Lusaka', 'HH24:MI') AS eta_label
+      FROM (
+        SELECT driver_user_id AS crew_id, origin, destination, depart_at, eta_at, id, operator_id, status, fms_status
+        FROM public.trips WHERE driver_user_id IS NOT NULL
+        UNION ALL
+        SELECT conductor_user_id AS crew_id, origin, destination, depart_at, eta_at, id, operator_id, status, fms_status
+        FROM public.trips WHERE conductor_user_id IS NOT NULL
+      ) t
+      WHERE t.operator_id = ${params.operatorId}::uuid
+        AND t.status IN ('scheduled', 'draft')
+        AND t.fms_status NOT IN ('ARRIVED', 'CANCELLED')
+        AND (${params.excludeTripId ?? null}::uuid IS NULL OR t.id <> ${params.excludeTripId ?? null}::uuid)
+        AND tstzrange(t.depart_at - interval '30 minutes', t.eta_at + interval '30 minutes', '[]')
+            && tstzrange(${params.departAtIso}::timestamptz, ${params.etaAtIso}::timestamptz, '[]')
+    `;
+    for (const tr of tripRows) {
+        if (!tr.crew_id || conflicts.has(tr.crew_id)) continue;
+        conflicts.set(tr.crew_id, {
+            kind: "trip",
+            label: `Busy ${tr.depart_label}–${tr.eta_label} (${tr.origin} → ${tr.destination})`,
+        });
+    }
     return conflicts;
 }
 

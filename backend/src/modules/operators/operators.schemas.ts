@@ -88,6 +88,8 @@ export const createTripSchema = z
     amenities: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
     driverUserId: z.string().uuid().nullable().optional(),
     conductorUserId: z.string().uuid().nullable().optional(),
+    originDispatcherId: z.string().uuid().nullable().optional(),
+    destinationDispatcherId: z.string().uuid().nullable().optional(),
     scheduleMode: z.enum(["once", "permanent"]).default("once"),
     daysOfWeek: z.array(z.number().int().min(1).max(7)).max(7).optional(),
     horizonDays: z.number().int().min(7).max(90).default(30),
@@ -114,6 +116,8 @@ export const updateTripSchema = z
     status: z.enum(["draft", "scheduled", "closed", "cancelled"]).optional(),
     driver_user_id: z.string().uuid().nullable().optional(),
     conductor_user_id: z.string().uuid().nullable().optional(),
+    origin_dispatcher_id: z.string().uuid().nullable().optional(),
+    destination_dispatcher_id: z.string().uuid().nullable().optional(),
     vehicle_id: z.string().uuid().nullable().optional(),
     bus_name: z.string().trim().max(120).nullable().optional(),
     bus_type: z.string().trim().min(1).max(50).nullable().optional(),
@@ -145,6 +149,23 @@ export const addStaffSchema = z
     (v) => Boolean(v.phone?.trim() || v.email?.trim() || v.identifier?.trim()),
     "Enter staff phone number or email address",
   );
+
+export const updateStaffSchema = z
+  .object({
+    role: z.enum(["dispatcher", "driver", "conductor"]).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((v) => v.role !== undefined || v.isActive !== undefined, "Provide role or isActive");
+
+export const staffAvailabilityQuerySchema = z.object({
+  dayOfWeek: z.coerce.number().int().min(1).max(7).optional(),
+  departTimeLocal: z.string().regex(/^\d{2}:\d{2}$/, "Use HH:MM format").optional(),
+  durationMinutes: z.coerce.number().int().min(15).max(4320).optional(),
+  departAt: isoDatetimeSchema.optional(),
+  etaAt: isoDatetimeSchema.optional(),
+  excludeTripId: z.string().uuid().optional(),
+  excludeTemplateId: z.string().uuid().optional(),
+});
 
 export const seatBlockSchema = z.object({
   seatNo: z.number().int().min(1).max(100),
@@ -239,6 +260,8 @@ export const updateTemplateDaySchema = z.object({
   active: z.boolean().default(true),
   driverUserId: z.string().uuid().nullable(),
   conductorUserId: z.string().uuid().nullable(),
+  originDispatcherId: z.string().uuid().nullable().optional(),
+  destinationDispatcherId: z.string().uuid().nullable().optional(),
   vehicleId: z.string().uuid().nullable().optional(),
   busName: z.string().trim().max(120).nullable().optional(),
   busType: z.string().trim().max(50).nullable().optional(),
@@ -306,6 +329,7 @@ export const maintenanceCreateSchema = z.object({
 export const maintenanceResolveSchema = z.object({
   costZmw: z.number().min(0).max(10000000).optional(),
   releaseVehicle: z.boolean().default(true),
+  decisionOutcome: z.enum(["minor_resolved", "major_maintenance"]).optional(),
   notes: z.string().trim().max(500).optional(),
 });
 
@@ -327,6 +351,12 @@ export const reconciliationQuerySchema = z.object({
 
 export const dispatchMessageSchema = z.object({
   message: z.string().trim().min(1).max(1000),
+  messageKind: z.enum(["radio", "emergency", "breakdown", "escalation"]).optional().default("radio"),
+  targetAudience: z.enum(["crew", "operator", "both"]).optional().default("crew"),
+});
+
+export const ticketCodeParamSchema = z.object({
+  code: z.string().trim().min(4).max(32),
 });
 
 export const idParamSchema = z.object({

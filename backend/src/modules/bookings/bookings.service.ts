@@ -152,7 +152,7 @@ export async function bookItinerary(
           ${dropoff}::uuid,
           ${leg.paymentMethod},
           ${leg.paymentRef},
-          ${passengersJson}::jsonb,
+          ${passengersJson}::text::jsonb,
           ${groupId}::uuid,
           ${pickupSeq}::int,
           ${dropoffSeq}::int

@@ -1,5 +1,5 @@
 import { withDbContext } from "../../db/client.js";
-import { ForbiddenError, NotFoundError } from "../../middleware/error-handler.js";
+import { BadRequestError, ForbiddenError, NotFoundError } from "../../middleware/error-handler.js";
 import { invalidateTripCaches } from "../trips/trips.service.js";
 import { sha256Hex, signOfflineManifest } from "../../utils/qr-crypto.js";
 
@@ -10,6 +10,7 @@ export interface AssignedTripDto {
   depart_at: string;
   eta_at: string;
   live_status: string;
+  fms_status: string;
   seats_total: number;
   service_mode: "enroute_segmented" | "direct_express";
   current_stop_sequence: number;
@@ -20,7 +21,7 @@ export async function getAssignedTripsForStaff(userId: string): Promise<Assigned
     return tx<AssignedTripDto[]>`
       SELECT
         t.id, t.origin, t.destination, t.depart_at, t.eta_at,
-        t.live_status, t.seats_total, t.service_mode, t.current_stop_sequence
+        t.live_status, t.fms_status, t.seats_total, t.service_mode, t.current_stop_sequence
       FROM public.trips t
       WHERE public.can_verify_trip(t.id)
         AND t.status <> 'draft'
@@ -41,6 +42,45 @@ export async function verifyPassengerTicket(
     scanSource?: "online" | "offline_sync" | undefined;
   },
 ): Promise<unknown> {
+  const effectiveAction = input.action ?? (input.board ? "board" : "inspect");
+  if (effectiveAction === "board") {
+    const gate = await withDbContext({ role: "authenticated", userId }, async (tx) => {
+      const rows = await tx<{
+        fms_status: string;
+        live_status: string;
+        depart_date_zm: string;
+        today_zm: string;
+      }[]>`
+        SELECT
+          t.fms_status,
+          t.live_status,
+          to_char(t.depart_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS depart_date_zm,
+          to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS today_zm
+        FROM public.trips t
+        WHERE t.id = ${input.tripId}::uuid
+        LIMIT 1
+      `;
+      return rows[0] ?? null;
+    });
+
+    if (gate) {
+      const isToday = gate.depart_date_zm === gate.today_zm || gate.fms_status === "EN_ROUTE";
+      const readyStatus =
+        gate.fms_status === "AT_DEPARTURE_STATION" ||
+        gate.fms_status === "EN_ROUTE" ||
+        gate.live_status === "boarding" ||
+        gate.live_status === "departed";
+      if (!isToday) {
+        throw new BadRequestError("QR boarding only opens on the trip day.");
+      }
+      if (!readyStatus) {
+        throw new BadRequestError(
+          "QR boarding only opens once the trip is flagged At Departure Station.",
+        );
+      }
+    }
+  }
+
   const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
     const rows = await tx<{ result: unknown }[]>`
       SELECT public.verify_passenger_ticket(

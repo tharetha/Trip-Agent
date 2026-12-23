@@ -112,10 +112,11 @@ async function buildUserDto(
         m.role::text AS role,
         exists (
           SELECT 1 FROM public.operator_members c
-          WHERE c.operator_id = m.operator_id AND c.role = 'conductor'
+          WHERE c.operator_id = m.operator_id AND c.role = 'conductor' AND c.is_active = true
         ) AS has_conductors
       FROM public.operator_members m
       WHERE m.user_id = ${userId}::uuid
+        AND m.is_active = true
       LIMIT 1
     `,
   ]);

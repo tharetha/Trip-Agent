@@ -115,6 +115,8 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
   const [maintCategory, setMaintCategory] = useState("");
   const [maintDesc, setMaintDesc] = useState("");
   const [maintCost, setMaintCost] = useState(0);
+  const [decisionMap, setDecisionMap] = useState<Record<string, "minor_resolved" | "major_maintenance">>({});
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   const vehiclesQ = useQuery({
     queryKey: ["operator-fms-vehicles"],
@@ -397,32 +399,41 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                       >
                         {v.fleet_status.replace(/_/g, " ")}
                       </span>
-                      <select
-                        aria-label={`Override ${v.registration_no}`}
-                        value={v.fleet_status}
-                        onChange={async (e) => {
-                          const reason = window.prompt("Emergency override reason code (required):", "DISPATCH_OVERRIDE");
-                          if (!reason?.trim()) return;
-                          try {
-                            await operatorService.overrideVehicleStatus(v.id, {
-                              toStatus: e.target.value as import("@/services/operator.service").FleetVehicleStatus,
-                              reasonCode: reason.trim(),
-                            });
-                            toast.success(`Override logged for ${v.registration_no}`);
-                            qc.invalidateQueries({ queryKey: ["operator-fms-vehicles"] });
-                          } catch (err) {
-                            toast.error(err instanceof Error ? err.message : "Override failed");
-                          }
-                        }}
-                        className="rounded-lg border bg-background px-2 py-1 text-xs"
-                      >
-                        <option value="AVAILABLE">AVAILABLE</option>
-                        <option value="ASSIGNED">ASSIGNED</option>
-                        <option value="AT_DEPARTURE_STATION">AT DEPARTURE</option>
-                        <option value="EN_ROUTE">EN ROUTE</option>
-                        <option value="ARRIVED">ARRIVED</option>
-                        <option value="IN_MAINTENANCE">IN MAINTENANCE</option>
-                      </select>
+                      {v.fleet_status === "IN_MAINTENANCE" ? (
+                        <span
+                          title="Locked in Maintenance Log — cannot be overridden anywhere until released from Maintenance & Breakdowns"
+                          className="rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-1 text-xs font-bold text-destructive"
+                        >
+                          Locked (Release in Maintenance tab)
+                        </span>
+                      ) : (
+                        <select
+                          aria-label={`Override ${v.registration_no}`}
+                          value={v.fleet_status}
+                          onChange={async (e) => {
+                            const reason = window.prompt("Emergency override reason code (required):", "DISPATCH_OVERRIDE");
+                            if (!reason?.trim()) return;
+                            try {
+                              await operatorService.overrideVehicleStatus(v.id, {
+                                toStatus: e.target.value as import("@/services/operator.service").FleetVehicleStatus,
+                                reasonCode: reason.trim(),
+                              });
+                              toast.success(`Override logged for ${v.registration_no}`);
+                              qc.invalidateQueries({ queryKey: ["operator-fms-vehicles"] });
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Override failed");
+                            }
+                          }}
+                          className="rounded-lg border bg-background px-2 py-1 text-xs"
+                        >
+                          <option value="AVAILABLE">AVAILABLE</option>
+                          <option value="ASSIGNED">ASSIGNED</option>
+                          <option value="AT_DEPARTURE_STATION">AT DEPARTURE</option>
+                          <option value="EN_ROUTE">EN ROUTE</option>
+                          <option value="ARRIVED">ARRIVED</option>
+                          <option value="IN_MAINTENANCE">IN MAINTENANCE</option>
+                        </select>
+                      )}
                     </div>
                   </div>
 
@@ -754,19 +765,91 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                   </p>
                   {m.description && <p className="mt-1">{m.description}</p>}
                 </div>
-                {m.status !== "resolved" ? (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await operatorService.resolveMaintenanceRecord(m.id, { releaseVehicle: true });
-                      toast.success("Maintenance resolved & bus returned to AVAILABLE");
-                      qc.invalidateQueries({ queryKey: ["operator-fms-maint"] });
-                      qc.invalidateQueries({ queryKey: ["operator-fms-vehicles"] });
-                    }}
-                    className="rounded-xl bg-primary px-3 py-2 font-bold text-primary-foreground"
-                  >
-                    Mark Resolved &amp; Release
-                  </button>
+                {m.status === "open" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label={`Decision for ${m.registration_no}`}
+                      value={decisionMap[m.id] ?? "minor_resolved"}
+                      onChange={(e) =>
+                        setDecisionMap({
+                          ...decisionMap,
+                          [m.id]: e.target.value as "minor_resolved" | "major_maintenance",
+                        })
+                      }
+                      className="rounded-lg border bg-background px-2.5 py-2 text-xs font-semibold"
+                    >
+                      <option value="minor_resolved">Minor issue → Resolve &amp; Return Available</option>
+                      <option value="major_maintenance">Major issue → Lock in Maintenance Log</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={resolvingId === m.id}
+                      onClick={async () => {
+                        const decision = decisionMap[m.id] ?? "minor_resolved";
+                        setResolvingId(m.id);
+                        try {
+                          await operatorService.resolveMaintenanceRecord(m.id, {
+                            releaseVehicle: decision === "minor_resolved",
+                            decisionOutcome: decision,
+                          });
+                          toast.success(
+                            decision === "minor_resolved"
+                              ? "Minor issue resolved & bus returned to AVAILABLE"
+                              : "Major issue logged — bus locked IN_MAINTENANCE until released",
+                          );
+                          qc.invalidateQueries({ queryKey: ["operator-fms-maint"] });
+                          qc.invalidateQueries({ queryKey: ["operator-fms-vehicles"] });
+                          qc.invalidateQueries({ queryKey: ["op-alerts"] });
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Failed to update breakdown status");
+                        } finally {
+                          setResolvingId(null);
+                        }
+                      }}
+                      className={`rounded-xl px-3 py-2 font-bold disabled:opacity-50 ${
+                        (decisionMap[m.id] ?? "minor_resolved") === "major_maintenance"
+                          ? "bg-destructive text-destructive-foreground"
+                          : "bg-primary text-primary-foreground"
+                      }`}
+                    >
+                      {resolvingId === m.id
+                        ? "Saving…"
+                        : (decisionMap[m.id] ?? "minor_resolved") === "major_maintenance"
+                          ? "Move to Maintenance & Lock"
+                          : "Resolve & Release Bus"}
+                    </button>
+                  </div>
+                ) : m.status === "in_progress" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded-full bg-destructive/15 px-2.5 py-1 font-bold text-destructive">
+                      LOCKED IN MAINTENANCE
+                    </span>
+                    <button
+                      type="button"
+                      disabled={resolvingId === m.id}
+                      onClick={async () => {
+                        setResolvingId(m.id);
+                        try {
+                          await operatorService.resolveMaintenanceRecord(m.id, {
+                            releaseVehicle: true,
+                            decisionOutcome: "minor_resolved",
+                            notes: "Released after maintenance completion",
+                          });
+                          toast.success("Maintenance completed — bus released to AVAILABLE");
+                          qc.invalidateQueries({ queryKey: ["operator-fms-maint"] });
+                          qc.invalidateQueries({ queryKey: ["operator-fms-vehicles"] });
+                          qc.invalidateQueries({ queryKey: ["op-alerts"] });
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not release bus");
+                        } finally {
+                          setResolvingId(null);
+                        }
+                      }}
+                      className="rounded-xl bg-primary px-3 py-2 font-bold text-primary-foreground disabled:opacity-50"
+                    >
+                      {resolvingId === m.id ? "Releasing…" : "Release from Maintenance"}
+                    </button>
+                  </div>
                 ) : (
                   <span className="rounded-full bg-emerald-100 px-2.5 py-1 font-bold text-emerald-800">
                     RESOLVED

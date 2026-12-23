@@ -25,6 +25,11 @@ export interface DriverTrip {
   vehicle_odometer_km?: number | null;
   distance_km?: number | null;
   odometer_variance_flagged?: boolean;
+  origin_dispatcher_id?: string | null;
+  destination_dispatcher_id?: string | null;
+  halfway_handed_over_at?: string | null;
+  service_mode?: "enroute_segmented" | "direct_express";
+  current_stop_sequence?: number;
   active_started_at: string | null;
   active_ended_at: string | null;
   gps_latitude: number | null;
@@ -37,6 +42,13 @@ export interface DriverTrip {
   booked_seats: number;
   boarded_count: number;
   total_issued_tickets: number;
+  trip_stops?: {
+    stop_sequence: number;
+    name: string;
+    stop_status: string;
+    actual_arrival_at: string | null;
+    actual_departure_at: string | null;
+  }[];
   passengers: {
     ticket_code: string;
     passenger_name: string;
@@ -131,6 +143,20 @@ export const mobileService = {
     },
   ): Promise<{ ok: true; recordId: string }> {
     return apiFetch(`/mobile/driver/trips/${encodeURIComponent(tripId)}/breakdown`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  sendEmergencyMessage(
+    tripId: string,
+    input: {
+      message: string;
+      tapLatitude?: number | null;
+      tapLongitude?: number | null;
+    },
+  ): Promise<{ ok: true; messageId: string | null }> {
+    return apiFetch(`/mobile/driver/trips/${encodeURIComponent(tripId)}/emergency`, {
       method: "POST",
       body: JSON.stringify(input),
     });

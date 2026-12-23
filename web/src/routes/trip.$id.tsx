@@ -117,7 +117,28 @@ function Trip() {
     queryFn: () => tripsService.getDetails(returnTripId!),
   });
 
-  if (q.isLoading) return <main className="mx-auto max-w-4xl px-4 py-12">Loading…</main>;
+  if (q.isLoading) return <main className="mx-auto max-w-4xl px-4 py-12">Loading seats &amp; trip details…</main>;
+  if (q.isError) {
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 px-4 py-12">
+        <div className="rounded-2xl border border-destructive/30 bg-destructive/10 p-6">
+          <h1 className="font-display text-xl font-semibold text-destructive">
+            Could not load this trip
+          </h1>
+          <p className="mt-1 text-sm text-destructive/90">
+            {q.error instanceof Error ? q.error.message : "An unexpected error occurred."}
+          </p>
+          <button
+            type="button"
+            onClick={() => q.refetch()}
+            className="mt-4 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-primary-foreground"
+          >
+            Try again
+          </button>
+        </div>
+      </main>
+    );
+  }
   const t = q.data?.trip;
   if (!t) return <main className="mx-auto max-w-4xl px-4 py-12">This trip isn't available.</main>;
   const details = q.data;
@@ -354,7 +375,8 @@ function Trip() {
                   {quoteQ.data?.pickupStopName ?? t.origin} →{" "}
                   {quoteQ.data?.dropoffStopName ?? t.destination}
                 </strong>
-                . Seats used strictly on other legs remain available to you.
+                . Origin-priority seats open for intermediate stops once booked from the starting
+                point up to your boarding stop.
               </p>
             </div>
           )}
@@ -420,14 +442,19 @@ function Trip() {
         {selected.length > 1 && (
           <div className="space-y-2 rounded-xl border bg-background p-3">
             <p className="text-xs font-bold uppercase text-muted-foreground">
-              Co-passenger names (optional)
+              Passenger names for each seat (required for 2+ seats)
             </p>
-            {selected.map((sNo) => {
+            <p className="text-[11px] text-muted-foreground">
+              The booking stays under your account, and the QR ticket page will list all{" "}
+              {selected.length} tickets with each passenger&apos;s name.
+            </p>
+            {selected.map((sNo, idx) => {
               const code = formatSeatCode(sNo, t.seat_config);
               return (
                 <div key={sNo} className="grid grid-cols-[44px_1fr] items-center gap-2">
                   <span className="text-xs font-bold">{code}</span>
                   <input
+                    required={idx > 0}
                     value={passengerMap[sNo]?.name ?? ""}
                     onChange={(e) =>
                       setPassengerMap((prev) => ({
@@ -435,7 +462,11 @@ function Trip() {
                         [sNo]: { name: e.target.value, phone: prev[sNo]?.phone ?? "" },
                       }))
                     }
-                    placeholder={`Passenger for ${code}`}
+                    placeholder={
+                      idx === 0
+                        ? `Lead passenger for ${code} (defaults to name above)`
+                        : `Full name for ${code} (required)`
+                    }
                     className="rounded-lg border bg-card px-2.5 py-1.5 text-xs"
                   />
                 </div>
@@ -525,7 +556,7 @@ function Trip() {
               busy ||
               !seats ||
               left < 1 ||
-              selected.some((n) => details.taken.includes(n)) ||
+              selected.some((n) => activeTaken.includes(n)) ||
               Boolean(rt && returnSelected.length === 0)
             }
             className="w-full"

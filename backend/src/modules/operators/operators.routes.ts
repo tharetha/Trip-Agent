@@ -23,9 +23,12 @@ import {
   registerOperatorSchema,
   seatBlockSchema,
   seatNoParamSchema,
+  staffAvailabilityQuerySchema,
   swapTripBusSchema,
   templateDayParamSchema,
+  ticketCodeParamSchema,
   updateOperatorBookingSchema,
+  updateStaffSchema,
   updateTemplateDaySchema,
   updateTripGpsSchema,
   updateTripSchema,
@@ -34,28 +37,35 @@ import {
   weeklyReportQuerySchema,
 } from "./operators.schemas.js";
 import {
+  acknowledgeAllDispatchMessagesPortal,
+  acknowledgeDispatchMessagePortal,
   activateScheduleTemplate,
   addOperatorStaffMember,
   blockTripSeat,
   commitBulkFmsPortal,
+  confirmCashBookingPortal,
   createMaintenanceRecordPortal,
   createOperatorRouteWithFares,
   createOperatorTrip,
   createScheduleTemplate,
+  escalateDispatchMessagePortal,
   generateTripsFromTemplate,
   getFmsVehiclesAvailabilityPortal,
   getFmsVehiclesPortal,
+  getOperatorAlertsPortal,
   getOperatorDashboard,
   getOperatorFleet,
   getOperatorProfile,
   getOperatorRoutesList,
   getOperatorVehiclesList,
   getReconciliationLedger,
+  getStaffAvailabilityPortal,
   getWeeklyFleetReportPortal,
   listDispatchMessages,
   listMaintenanceRecordsPortal,
   listOperatorStaff,
   listScheduleTemplates,
+  lookupBookingByCodePortal,
   overrideFmsVehicleStatusPortal,
   previewBulkFmsPortal,
   publishOperatorRouteFareVersion,
@@ -67,6 +77,7 @@ import {
   swapTripBusPortal,
   unblockTripSeat,
   updateOperatorBooking,
+  updateOperatorStaffMember,
   updateOperatorTrip,
   updateScheduleTemplateDayAssignment,
   updateTripGps,
@@ -229,11 +240,34 @@ operatorsRoutes.get("/staff", async (c) => {
   return c.json({ staff }, 200);
 });
 
+operatorsRoutes.get("/staff/availability", async (c) => {
+  const auth = getRequiredAuth(c);
+  const query = staffAvailabilityQuerySchema.parse({
+    dayOfWeek: c.req.query("dayOfWeek") || undefined,
+    departTimeLocal: c.req.query("departTimeLocal") || undefined,
+    durationMinutes: c.req.query("durationMinutes") || undefined,
+    departAt: c.req.query("departAt") || undefined,
+    etaAt: c.req.query("etaAt") || undefined,
+    excludeTripId: c.req.query("excludeTripId") || undefined,
+    excludeTemplateId: c.req.query("excludeTemplateId") || undefined,
+  });
+  const res = await getStaffAvailabilityPortal(auth.userId, query);
+  return c.json(res, 200);
+});
+
 operatorsRoutes.post("/staff", async (c) => {
   const auth = getRequiredAuth(c);
   const body = addStaffSchema.parse(await c.req.json());
   const result = await addOperatorStaffMember(auth.userId, body);
   return c.json(result, 201);
+});
+
+operatorsRoutes.patch("/staff/:userId", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { userId } = userIdParamSchema.parse({ userId: c.req.param("userId") });
+  const body = updateStaffSchema.parse(await c.req.json());
+  const result = await updateOperatorStaffMember(auth.userId, userId, body);
+  return c.json(result, 200);
 });
 
 operatorsRoutes.delete("/staff/:userId", async (c) => {
@@ -420,7 +454,47 @@ operatorsRoutes.get("/trips/:id/messages", async (c) => {
 operatorsRoutes.post("/trips/:id/messages", async (c) => {
   const auth = getRequiredAuth(c);
   const { id } = idParamSchema.parse({ id: c.req.param("id") });
-  const { message } = dispatchMessageSchema.parse(await c.req.json());
-  const created = await sendDispatchMessage(auth.userId, id, message);
+  const { message, messageKind, targetAudience } = dispatchMessageSchema.parse(await c.req.json());
+  const created = await sendDispatchMessage(auth.userId, id, message, messageKind, targetAudience);
   return c.json(created, 201);
+});
+
+operatorsRoutes.get("/alerts", async (c) => {
+  const auth = getRequiredAuth(c);
+  const alerts = await getOperatorAlertsPortal(auth.userId);
+  return c.json(alerts, 200);
+});
+
+operatorsRoutes.post("/messages/:id/acknowledge", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const res = await acknowledgeDispatchMessagePortal(auth.userId, id);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.post("/messages/acknowledge-all", async (c) => {
+  const auth = getRequiredAuth(c);
+  const res = await acknowledgeAllDispatchMessagesPortal(auth.userId);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.post("/messages/:id/escalate", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const res = await escalateDispatchMessagePortal(auth.userId, id);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.get("/bookings/lookup/:code", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { code } = ticketCodeParamSchema.parse({ code: c.req.param("code") });
+  const booking = await lookupBookingByCodePortal(auth.userId, code);
+  return c.json({ booking }, 200);
+});
+
+operatorsRoutes.post("/bookings/:id/confirm-cash", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const res = await confirmCashBookingPortal(auth.userId, id);
+  return c.json(res, 200);
 });

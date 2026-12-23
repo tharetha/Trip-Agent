@@ -37,6 +37,12 @@ export const emergencyBreakdownSchema = z.object({
   tapLongitude: z.number().min(-180).max(180).nullable().optional(),
 });
 
+export const emergencyMessageSchema = z.object({
+  message: z.string().trim().min(2).max(1000),
+  tapLatitude: z.number().min(-90).max(90).nullable().optional(),
+  tapLongitude: z.number().min(-180).max(180).nullable().optional(),
+});
+
 export const telemetrySchema = z.object({
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),

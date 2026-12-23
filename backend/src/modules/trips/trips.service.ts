@@ -200,24 +200,7 @@ export async function getTripDetails(
         distance_km: string | number | null;
       })[]
     >`
-      SELECT
-        t.id, t.operator_id, t.route_id, t.vehicle_id, t.fare_version_id,
-        t.service_mode, t.current_stop_sequence,
-        t.origin, t.destination, t.depart_at, t.eta_at,
-        t.price, t.seats_total, t.bus_name, t.bus_type, t.seat_layout, t.seat_config,
-        t.amenities,
-        nullif(trim(dp.full_name), '') AS driver_name,
-        nullif(trim(cp.full_name), '') AS conductor_name,
-        t.distance_km,
-        (t.schedule_template_id IS NOT NULL) AS is_permanent,
-        t.status, t.live_status, t.delay_minutes,
-        jsonb_build_object('name', o.name, 'phone', o.phone) AS operators
-      FROM public.trips t
-      JOIN public.operators o ON o.id = t.operator_id
-      LEFT JOIN public.profiles dp ON dp.id = t.driver_user_id
-      LEFT JOIN public.profiles cp ON cp.id = t.conductor_user_id
-      WHERE t.id = ${tripId}
-      LIMIT 1
+      SELECT * FROM public.get_public_trip_detail(${tripId}::uuid)
     `;
 
     const tripRow = tripRows[0];
