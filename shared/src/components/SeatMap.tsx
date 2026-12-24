@@ -19,17 +19,31 @@ export interface SeatMapProps {
 export function SeatMap({
   seatsTotal,
   basePrice,
-  seatConfig,
+  seatConfig: rawSeatConfig,
   taken,
   selected,
   onToggle,
   disabled = false,
 }: SeatMapProps) {
+  let parsedCfg: unknown = rawSeatConfig;
+  for (let i = 0; i < 3 && typeof parsedCfg === "string"; i++) {
+    try {
+      parsedCfg = JSON.parse(parsedCfg);
+    } catch {
+      parsedCfg = null;
+      break;
+    }
+  }
+  const seatConfig =
+    parsedCfg && typeof parsedCfg === "object" && !Array.isArray(parsedCfg)
+      ? (parsedCfg as SeatMapConfig)
+      : null;
+
   const leftCols = Math.max(1, seatConfig?.leftCols ?? 2);
   const rightCols = Math.max(1, seatConfig?.rightCols ?? 2);
   const colsPerRow = leftCols + rightCols;
   const totalRows = Math.ceil(seatsTotal / colsPerRow);
-  const tiers = seatConfig?.tiers ?? [];
+  const tiers = Array.isArray(seatConfig?.tiers) ? seatConfig.tiers : [];
 
   return (
     <div className="space-y-4">

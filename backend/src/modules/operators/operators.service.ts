@@ -753,7 +753,7 @@ export async function createOperatorTrip(
           true,
           false,
           ${layoutLabel},
-          ${seatConfigJson}::jsonb,
+          ${seatConfigJson}::text::jsonb,
           CASE WHEN ${amenitiesCsv} = '' THEN '{}'::text[] ELSE string_to_array(${amenitiesCsv}, ',') END,
           ${JSON.stringify(templateStops)}::jsonb,
           string_to_array(${daysCsv}, ',')::int[]
@@ -815,7 +815,7 @@ export async function createOperatorTrip(
         ${input.busName ? input.busName : null},
         ${input.distanceKm ?? null},
         ${layoutLabel},
-        ${seatConfigJson}::jsonb,
+        ${seatConfigJson}::text::jsonb,
         CASE WHEN ${amenitiesCsv} = '' THEN '{}'::text[] ELSE string_to_array(${amenitiesCsv}, ',') END,
         ${input.driverUserId ?? null}::uuid,
         ${input.conductorUserId ?? null}::uuid,
@@ -1396,7 +1396,7 @@ export async function blockTripSeat(
     }
 
     const codeRows = await tx<{ code: string }[]>`
-      SELECT public.format_seat_code(${input.seatNo}, ${JSON.stringify(trip.seat_config)}::jsonb) AS code
+      SELECT public.format_seat_code(${input.seatNo}, ${JSON.stringify(trip.seat_config)}::text::jsonb) AS code
     `;
     const seatCode = codeRows[0]?.code ?? String(input.seatNo);
 
@@ -1933,7 +1933,7 @@ export async function generateTripsFromTemplate(
           ${tpl.driver_user_id}::uuid,
           ${tpl.conductor_user_id}::uuid,
           ${tpl.seat_layout},
-          ${JSON.stringify(tpl.seat_config)}::jsonb,
+          ${JSON.stringify(tpl.seat_config)}::text::jsonb,
           CASE WHEN ${amenitiesCsv} = '' THEN '{}'::text[] ELSE string_to_array(${amenitiesCsv}, ',') END
         )
         ON CONFLICT (schedule_template_id, depart_at) WHERE schedule_template_id IS NOT NULL DO NOTHING
@@ -2872,7 +2872,7 @@ export async function upsertFmsVehiclePortal(
       )
       VALUES (
         ${operator.id}::uuid, ${plate}, ${plate}, ${input.makeModel}, ${input.yearOfManufacture ?? null},
-        ${input.busType || input.makeModel}, ${input.seatCapacity}, ${input.seatLayoutCode}, ${seatConfigJson}::jsonb,
+        ${input.busType || input.makeModel}, ${input.seatCapacity}, ${input.seatLayoutCode}, ${seatConfigJson}::text::jsonb,
         ${input.initialOdometerKm}, ${input.initialEngineHours}, ${input.serviceIntervalKm}, ${input.initialOdometerKm},
         ${input.currentTerminalCode ?? null}, ${input.insuranceExpiresAt || null}::date,
         ${input.fitnessExpiresAt || null}::date, ${input.vinChassis ?? null}, ${input.notes ?? null}

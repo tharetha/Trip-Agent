@@ -278,7 +278,7 @@ export async function upsertVehicleTx(
       ${params.busType},
       ${params.seatsTotal},
       ${params.seatLayout},
-      ${JSON.stringify(params.seatConfig)}::jsonb,
+      ${JSON.stringify(params.seatConfig)}::text::jsonb,
       CASE WHEN ${amenitiesCsv} = '' THEN '{}'::text[] ELSE string_to_array(${amenitiesCsv}, ',') END
     )
     ON CONFLICT (operator_id, upper(trim(registration_no))) DO UPDATE

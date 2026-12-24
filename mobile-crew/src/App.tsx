@@ -1380,16 +1380,30 @@ function DispatcherBoothBookingView() {
   );
   const activeTaken = quoteQ.data?.takenSeats ?? detailQ.data?.taken ?? [];
   const basePrice = quoteQ.data?.basePriceZmw ?? Number(t?.price ?? 0);
+  const rawSeatCfg = (() => {
+    let cur: unknown = t?.seat_config;
+    for (let i = 0; i < 3 && typeof cur === "string"; i++) {
+      try {
+        cur = JSON.parse(cur);
+      } catch {
+        return null;
+      }
+    }
+    return cur && typeof cur === "object" && !Array.isArray(cur)
+      ? (cur as import("@shared/lib/bus").SeatMapConfig)
+      : null;
+  })();
   const seatConfig = t
     ? quoteQ.data
       ? {
-          ...t.seat_config,
-          tiers: (t.seat_config?.tiers ?? []).map((tier) => ({
+          leftCols: rawSeatCfg?.leftCols ?? 2,
+          rightCols: rawSeatCfg?.rightCols ?? 2,
+          tiers: (Array.isArray(rawSeatCfg?.tiers) ? rawSeatCfg.tiers : []).map((tier) => ({
             ...tier,
             price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? tier.price,
           })),
         }
-      : t.seat_config
+      : (rawSeatCfg ?? { leftCols: 2, rightCols: 2, tiers: [] })
     : undefined;
 
   const total =
@@ -1579,7 +1593,9 @@ function DispatcherBoothBookingView() {
                   2. Tap seat(s) to assign ({seats.length} selected · {kwacha(total)})
                 </p>
                 <SeatMap
-                  total={t.seats_total}
+                  seatsTotal={t.seats_total}
+                  basePrice={basePrice}
+                  seatConfig={seatConfig}
                   taken={activeTaken}
                   selected={seats}
                   onToggle={(n) =>
@@ -1591,8 +1607,6 @@ function DispatcherBoothBookingView() {
                           : prev,
                     )
                   }
-                  basePrice={basePrice}
-                  config={seatConfig}
                 />
               </div>
 

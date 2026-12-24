@@ -294,7 +294,7 @@ export async function commitBulkFleetRows(
           ${r.make_model},
           ${r.seat_capacity},
           ${r.seat_layout_code},
-          ${seatConfig}::jsonb,
+          ${seatConfig}::text::jsonb,
           ${r.initial_odometer_km},
           ${r.initial_engine_hours},
           ${r.service_interval_km},
@@ -555,7 +555,7 @@ export async function swapTripBusAtomic(
           bus_type = ${newVeh.make_model || newVeh.bus_type},
           seats_total = ${newVeh.seats_total},
           seat_layout = ${newVeh.seat_layout},
-          seat_config = ${JSON.stringify(newVeh.seat_config)}::jsonb,
+          seat_config = ${JSON.stringify(newVeh.seat_config)}::text::jsonb,
           amenities = ${newVeh.amenities}
       WHERE id = ${trip.id}::uuid
     `;
