@@ -89,7 +89,7 @@ export const verifyService = {
   async advanceTripStop(
     tripId: string,
     stopSequence: number,
-    event: "arrive" | "depart" | "skip",
+    event: "arrive" | "boarding" | "depart" | "skip",
   ): Promise<{ ok: boolean; overstayFlagged?: number }> {
     return apiFetch<{ ok: boolean; overstayFlagged?: number }>(
       `/verify/trips/${encodeURIComponent(tripId)}/stops/${stopSequence}/advance`,

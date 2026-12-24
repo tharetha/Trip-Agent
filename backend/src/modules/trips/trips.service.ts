@@ -128,16 +128,18 @@ export interface SearchTripsPageResult {
 
 export async function searchTrips(
   ctx: DbAuthContext,
-  params: { from: string; to: string; date: string; page?: number; limit?: number },
+  params: { from: string; to: string; date: string; page?: number; limit?: number; operatorId?: string },
 ): Promise<SearchTripsPageResult> {
   const page = Math.max(1, params.page ?? 1);
   const limit = Math.min(50, Math.max(1, params.limit ?? 10));
   const offset = (page - 1) * limit;
-  const cacheKey = `trips:search:${params.from.trim().toLowerCase()}:${params.to.trim().toLowerCase()}:${params.date}:p${page}:l${limit}`;
+  const opKey = params.operatorId ?? "all";
+  const cacheKey = `trips:search:${opKey}:${params.from.trim().toLowerCase()}:${params.to.trim().toLowerCase()}:${params.date}:p${page}:l${limit}`;
   const cached = await cacheGetJson<SearchTripsPageResult>(cacheKey);
   if (cached) return cached;
 
   const dateArg = params.date ? params.date : null;
+  const opId = params.operatorId ?? null;
 
   const result = await withDbContext(ctx, async (tx) => {
     // Materialize permanent weekly routes on-demand for the requested future date
@@ -154,16 +156,18 @@ export async function searchTrips(
         _total_count: number;
       })[]
     >`
-      SELECT id, operator_name, origin, destination, depart_at, eta_at,
-             price, bus_name, bus_type, seat_layout, seat_config, amenities,
-             driver_name, conductor_name, distance_km, is_permanent,
-             service_mode, matched_pickup_seq, matched_dropoff_seq,
-             matched_pickup_name, matched_dropoff_name, segment_price, stops_count,
-             rating_avg, rating_count, on_time_pct,
-             seats_left, seats_total, pickups, dropoffs,
+      SELECT s.id, s.operator_name, s.origin, s.destination, s.depart_at, s.eta_at,
+             s.price, s.bus_name, s.bus_type, s.seat_layout, s.seat_config, s.amenities,
+             s.driver_name, s.conductor_name, s.distance_km, s.is_permanent,
+             s.service_mode, s.matched_pickup_seq, s.matched_dropoff_seq,
+             s.matched_pickup_name, s.matched_dropoff_name, s.segment_price, s.stops_count,
+             s.rating_avg, s.rating_count, s.on_time_pct,
+             s.seats_left, s.seats_total, s.pickups, s.dropoffs,
              COUNT(*) OVER()::int AS _total_count
-      FROM public.search_trips(${params.from}, ${params.to}, ${dateArg}::date)
-      ORDER BY depart_at ASC
+      FROM public.search_trips(${params.from}, ${params.to}, ${dateArg}::date) s
+      JOIN public.trips t ON t.id = s.id
+      WHERE (${opId}::uuid IS NULL OR t.operator_id = ${opId}::uuid)
+      ORDER BY s.depart_at ASC
       LIMIT ${limit}
       OFFSET ${offset}
     `;
@@ -337,7 +341,7 @@ export async function getSegmentQuote(
           ${pSeq}::int,
           ${dSeq}::int,
           NULL::int,
-          ${seatCfgJson}::jsonb,
+          ${seatCfgJson}::text::jsonb,
           ${Number(trip.price)}::numeric
         ) AS ngwee
       `,
@@ -376,7 +380,7 @@ export async function getSegmentQuote(
           ${pSeq}::int,
           ${dSeq}::int,
           ${sampleSeatNo}::int,
-          ${seatCfgJson}::jsonb,
+          ${seatCfgJson}::text::jsonb,
           ${Number(trip.price)}::numeric
         ) AS ngwee
       `;

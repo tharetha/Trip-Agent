@@ -181,7 +181,7 @@ export async function advanceTripStop(
   userId: string,
   tripId: string,
   stopSequence: number,
-  event: "arrive" | "depart" | "skip",
+  event: "arrive" | "boarding" | "depart" | "skip",
 ) {
   const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
     const rows = await tx<{ res: unknown }[]>`

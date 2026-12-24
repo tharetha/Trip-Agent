@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { useEffect } from "react";
 import { day, kwacha, liveLabel, paymentLabel, time } from "@/lib/bus";
 import { useSession } from "@/hooks/use-session";
@@ -33,6 +34,7 @@ function Ticket() {
   const { code } = Route.useParams();
   const { user, ready } = useSession();
   const { tracking } = Route.useSearch();
+  const qc = useQueryClient();
   const q = useQuery({
     queryKey: ["ticket", code, user?.id],
     enabled: ready && !!user,
@@ -175,6 +177,8 @@ function Ticket() {
                 pickup: t.pickup ?? "Main station",
                 pickupTime: t.pickup_time,
                 dropoff: t.dropoff ?? "Main station",
+                dropoffTime: t.dropoff_time,
+                serviceMode: t.service_mode,
                 total: t.total,
                 paymentMethod: t.payment_method,
                 liveStatus: t.live_status,
@@ -189,6 +193,34 @@ function Ticket() {
           ))}
         </div>
       )}
+
+      {t.booking?.id &&
+        t.status === "booked" &&
+        t.live_status !== "departed" &&
+        t.live_status !== "arrived" && (
+          <div className="mt-4">
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full border-destructive/40 text-destructive hover:bg-destructive/5"
+              onClick={async () => {
+                if (!window.confirm(`Cancel booking ${t.ticket_code}? Your seats will be released.`)) {
+                  return;
+                }
+                try {
+                  await bookingsService.cancelBooking(t.booking!.id);
+                  toast.success("Booking cancelled and seats released.");
+                  qc.invalidateQueries({ queryKey: ["ticket", code] });
+                  qc.invalidateQueries({ queryKey: ["my-trips"] });
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not cancel booking");
+                }
+              }}
+            >
+              Cancel booking
+            </Button>
+          </div>
+        )}
 
       {t.booking?.trips && <TripTracking trip={t.booking.trips} />}
 

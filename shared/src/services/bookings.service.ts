@@ -81,6 +81,10 @@ export interface TicketDetails {
   pickup: string | null;
   pickup_time: string | null;
   dropoff: string | null;
+  dropoff_time?: string | null;
+  service_mode?: string | null;
+  pickup_stop_sequence?: number | null;
+  dropoff_stop_sequence?: number | null;
   booking: {
     id: string;
     trip_id: string;
@@ -188,6 +192,12 @@ export const bookingsService = {
     return apiFetch<{ ok: true }>(`/bookings/${encodeURIComponent(bookingId)}/rate`, {
       method: "POST",
       body: JSON.stringify(input),
+    });
+  },
+
+  cancelBooking(bookingId: string): Promise<{ ok: true }> {
+    return apiFetch<{ ok: true }>(`/bookings/${encodeURIComponent(bookingId)}/cancel`, {
+      method: "POST",
     });
   },
 };

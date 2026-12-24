@@ -10,6 +10,7 @@ export const searchTripsQuerySchema = z.object({
     .default(""),
   page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(10),
+  operatorId: z.string().uuid().optional(),
 });
 
 export const tripIdParamSchema = z.object({

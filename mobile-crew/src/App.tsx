@@ -27,7 +27,7 @@ import { ProfilePanel } from "@shared/components/ProfilePanel";
 import { QrScannerPanel } from "@shared/components/QrScannerPanel";
 import { SeatMap } from "@shared/components/SeatMap";
 import { useSession } from "@shared/hooks/use-session";
-import { day, kwacha, liveLabel, paymentLabel, seatTierForSeatNo, time } from "@shared/lib/bus";
+import { day, kwacha, liveLabel, paymentLabel, seatTierForSeatNo, time, CITIES } from "@shared/lib/bus";
 import {
   captureSingleTapLocation,
   startGeoTracking,
@@ -181,7 +181,9 @@ export function App() {
 
             {tab === "dispatch" && isDispatcher && <DispatcherOpsView userId={user.id} />}
             {tab === "cash" && isDispatcher && <DispatcherCashPayView />}
-            {tab === "booth" && isDispatcher && <DispatcherBoothBookingView />}
+            {tab === "booth" && isDispatcher && (
+              <DispatcherBoothBookingView operatorId={user.operatorId ?? ""} />
+            )}
             {tab === "inbox" && isDispatcher && <DispatcherInboxView />}
 
             {tab === "account" && <CrewProfileView onUpdated={() => qc.invalidateQueries()} />}
@@ -709,11 +711,8 @@ function DriverDashboardView({
                 <>
                   {hasDispatcher && (
                     <p className="rounded-lg bg-secondary/60 px-2.5 py-2 text-[11px] text-muted-foreground">
-                      Terminal departure, boarding &amp; arrival statuses are controlled by the
-                      assigned Dispatcher.{" "}
-                      {intermediateStops.length > 0
-                        ? "Use the intermediate stop buttons below as you reach and depart each enroute stop."
-                        : "Start GPS tracking once dispatched."}
+                      Terminal departure, boarding, enroute stop statuses &amp; arrival are
+                      controlled by the assigned Dispatcher. Start GPS tracking once dispatched.
                     </p>
                   )}
 
@@ -736,72 +735,118 @@ function DriverDashboardView({
                   )}
 
                   {intermediateStops.length > 0 && (
-                    <div className="space-y-2 rounded-xl border bg-background p-3 text-xs">
+                    <div className="space-y-1.5 rounded-xl border bg-background p-3 text-xs">
                       <p className="font-bold text-primary">
-                        Enroute Designated Stops (Driver Controls)
+                        Enroute Designated Stops (Updated by Dispatcher)
                       </p>
-                      <div className="space-y-1.5">
+                      <div className="flex flex-wrap gap-1.5">
                         {intermediateStops.map((st) => (
-                          <div
+                          <span
                             key={st.stop_sequence}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-2"
+                            className="rounded-full border bg-card px-2.5 py-1 text-[11px]"
                           >
-                            <div>
-                              <p className="font-semibold">
-                                #{st.stop_sequence} {st.name}
-                              </p>
-                              <p className="text-[10px] uppercase text-muted-foreground">
-                                Status: {st.stop_status}
-                              </p>
-                            </div>
-                            <div className="flex gap-1.5">
-                              {!st.actual_arrival_at && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await verifyService.advanceTripStop(t.id, st.stop_sequence, "arrive");
-                                      toast.success(`Marked reached ${st.name}`);
-                                      qc.invalidateQueries({ queryKey: ["driver-trips"] });
-                                    } catch (err) {
-                                      toast.error(err instanceof Error ? err.message : "Could not mark stop arrival");
-                                    }
-                                  }}
-                                  className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground"
-                                >
-                                  Reached Stop
-                                </button>
-                              )}
-                              {st.actual_arrival_at && !st.actual_departure_at && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      await verifyService.advanceTripStop(t.id, st.stop_sequence, "depart");
-                                      toast.success(`Marked departed ${st.name}`);
-                                      qc.invalidateQueries({ queryKey: ["driver-trips"] });
-                                    } catch (err) {
-                                      toast.error(err instanceof Error ? err.message : "Could not mark stop departure");
-                                    }
-                                  }}
-                                  className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-foreground"
-                                >
-                                  Departed Stop
-                                </button>
-                              )}
-                              {st.actual_departure_at && (
-                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                  Done
-                                </span>
-                              )}
-                            </div>
-                          </div>
+                            #{st.stop_sequence} {st.name}:{" "}
+                            <strong className="uppercase">{st.stop_status}</strong>
+                          </span>
                         ))}
                       </div>
                     </div>
                   )}
 
-                  <div className="flex flex-wrap gap-2">
+                  {isToday && t.service_mode === "enroute_segmented" && (t.trip_stops ?? []).length > 0 && (
+              <div className="space-y-2 rounded-xl border bg-background p-3 text-xs">
+                <p className="font-bold text-primary">
+                  Enroute Stop Status Controls (Dispatcher)
+                </p>
+                <div className="space-y-1.5">
+                  {(t.trip_stops ?? []).map((st) => (
+                    <div
+                      key={st.stop_sequence}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-2"
+                    >
+                      <div>
+                        <p className="font-semibold">
+                          #{st.stop_sequence} {st.name}
+                        </p>
+                        <p className="text-[10px] uppercase text-muted-foreground">
+                          Status: {st.stop_status}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {st.stop_status === "pending" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "arrive");
+                                toast.success(`Arrived at ${st.name}`);
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground"
+                          >
+                            Arrived at stop
+                          </button>
+                        )}
+                        {(st.stop_status === "arrived" || st.stop_status === "pending") && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "boarding");
+                                toast.success(`Boarding at ${st.name}`);
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary"
+                          >
+                            Boarding
+                          </button>
+                        )}
+                        {st.stop_status !== "departed" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await verifyService.advanceTripStop(
+                                  t.id,
+                                  st.stop_sequence,
+                                  "depart",
+                                );
+                                toast.success(
+                                  `Departed ${st.name}${
+                                    res.overstayFlagged
+                                      ? ` (${res.overstayFlagged} overstay flagged)`
+                                      : ""
+                                  }`,
+                                );
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-foreground"
+                          >
+                            Departed
+                          </button>
+                        )}
+                        {st.stop_status === "departed" && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Departed
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
                     {!hasDispatcher && (!t.fms_status || t.fms_status === "ASSIGNED" || t.fms_status === "UNASSIGNED") && (
                       <button
                         type="button"
@@ -1085,6 +1130,99 @@ function DispatcherOpsView({ userId }: { userId: string }) {
               />
             )}
 
+            {isToday && t.service_mode === "enroute_segmented" && (t.trip_stops ?? []).length > 0 && (
+              <div className="space-y-2 rounded-xl border bg-background p-3 text-xs">
+                <p className="font-bold text-primary">
+                  Enroute Stop Status Controls (Dispatcher)
+                </p>
+                <div className="space-y-1.5">
+                  {(t.trip_stops ?? []).map((st) => (
+                    <div
+                      key={st.stop_sequence}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-2"
+                    >
+                      <div>
+                        <p className="font-semibold">
+                          #{st.stop_sequence} {st.name}
+                        </p>
+                        <p className="text-[10px] uppercase text-muted-foreground">
+                          Status: {st.stop_status}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {st.stop_status === "pending" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "arrive");
+                                toast.success(`Arrived at ${st.name}`);
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground"
+                          >
+                            Arrived at stop
+                          </button>
+                        )}
+                        {(st.stop_status === "arrived" || st.stop_status === "pending") && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "boarding");
+                                toast.success(`Boarding at ${st.name}`);
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary"
+                          >
+                            Boarding
+                          </button>
+                        )}
+                        {st.stop_status !== "departed" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await verifyService.advanceTripStop(
+                                  t.id,
+                                  st.stop_sequence,
+                                  "depart",
+                                );
+                                toast.success(
+                                  `Departed ${st.name}${
+                                    res.overstayFlagged
+                                      ? ` (${res.overstayFlagged} overstay flagged)`
+                                      : ""
+                                  }`,
+                                );
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-foreground"
+                          >
+                            Departed
+                          </button>
+                        )}
+                        {st.stop_status === "departed" && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Departed
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-2">
               {canControlDeparture &&
                 (!t.fms_status || t.fms_status === "ASSIGNED" || t.fms_status === "UNASSIGNED") && (
@@ -1156,6 +1294,8 @@ function ReceiptTicketList({ receipt }: { receipt: BoothTicketReceipt }) {
             pickup: receipt.pickup ?? "Main station",
             pickupTime: receipt.pickup_time,
             dropoff: receipt.dropoff ?? "Main station",
+            dropoffTime: receipt.dropoff_time,
+            serviceMode: receipt.service_mode,
             total: receipt.total,
             paymentMethod: receipt.payment_method,
             liveStatus: receipt.live_status,
@@ -1326,8 +1466,19 @@ function DispatcherCashPayView() {
   );
 }
 
-function DispatcherBoothBookingView() {
+function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
   const qc = useQueryClient();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [date, setDate] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState<{
+    from: string;
+    to: string;
+    date: string;
+  } | null>(null);
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
+
   const [selectedTripId, setSelectedTripId] = useState("");
   const [pickupSeq, setPickupSeq] = useState<number | undefined>(undefined);
   const [dropoffSeq, setDropoffSeq] = useState<number | undefined>(undefined);
@@ -1342,14 +1493,37 @@ function DispatcherBoothBookingView() {
   const [receipt, setReceipt] = useState<BoothTicketReceipt | null>(null);
   const [pendingCode, setPendingCode] = useState<string | null>(null);
 
-  const tripsQ = useQuery({
-    queryKey: ["dispatcher-booth-trips"],
-    queryFn: () => operatorService.getDashboard(0),
+  const searchQ = useQuery({
+    queryKey: [
+      "dispatcher-booth-search",
+      operatorId,
+      submittedSearch?.from ?? "",
+      submittedSearch?.to ?? "",
+      submittedSearch?.date ?? "",
+      page,
+    ],
+    enabled: Boolean(submittedSearch && operatorId),
+    queryFn: () =>
+      tripsService.searchPaged({
+        from: submittedSearch!.from,
+        to: submittedSearch!.to,
+        date: submittedSearch!.date,
+        page,
+        limit: PAGE_SIZE,
+        operatorId,
+      }),
   });
 
-  const bookableTrips = (tripsQ.data?.trips ?? []).filter(
-    (t) => t.status === "scheduled" && t.fms_status !== "ARRIVED" && t.fms_status !== "CANCELLED",
-  );
+  function runBoothSearch() {
+    if (!from.trim() && !to.trim() && !date.trim()) {
+      toast.info("Enter a departure city, destination, or travel date to search your trips.");
+      return;
+    }
+    setPage(1);
+    setSelectedTripId("");
+    setSeats([]);
+    setSubmittedSearch({ from: from.trim(), to: to.trim(), date: date.trim() });
+  }
 
   const detailQ = useQuery({
     queryKey: ["booth-trip-detail", selectedTripId, pickupSeq ?? 0, dropoffSeq ?? 0],
@@ -1379,7 +1553,19 @@ function DispatcherBoothBookingView() {
     (s) => (s.allow_dropoff ?? s.kind === "dropoff") && (s.stop_sequence ?? 2) > activePickupSeq,
   );
   const activeTaken = quoteQ.data?.takenSeats ?? detailQ.data?.taken ?? [];
+  const activeSeatsLeft = quoteQ.data?.seatsLeft ?? detailQ.data?.left ?? 0;
+  const isIntermediateBlocked = isEnroute && activePickupSeq > minSeq && activeSeatsLeft <= 0 && !quoteQ.isLoading;
   const basePrice = quoteQ.data?.basePriceZmw ?? Number(t?.price ?? 0);
+
+  useEffect(() => {
+    if (isIntermediateBlocked) {
+      toast.warning(
+        "Origin-priority rule: No seats are currently open from this intermediate stop yet. Seats open once an earlier passenger books up to this stop (or after the bus departs from origin).",
+        { id: "booth-origin-priority" },
+      );
+    }
+  }, [isIntermediateBlocked, activePickupSeq]);
+
   const rawSeatCfg = (() => {
     let cur: unknown = t?.seat_config;
     for (let i = 0; i < 3 && typeof cur === "string"; i++) {
@@ -1400,10 +1586,10 @@ function DispatcherBoothBookingView() {
           rightCols: rawSeatCfg?.rightCols ?? 2,
           tiers: (Array.isArray(rawSeatCfg?.tiers) ? rawSeatCfg.tiers : []).map((tier) => ({
             ...tier,
-            price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? tier.price,
+            price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? null,
           })),
         }
-      : (rawSeatCfg ?? { leftCols: 2, rightCols: 2, tiers: [] })
+      : { leftCols: rawSeatCfg?.leftCols ?? 2, rightCols: rawSeatCfg?.rightCols ?? 2, tiers: [] }
     : undefined;
 
   const total =
@@ -1519,27 +1705,126 @@ function DispatcherBoothBookingView() {
         </div>
       ) : (
         <form onSubmit={submitBooking} className="space-y-4">
-          <label className="block text-xs font-semibold">
-            1. Select departure
-            <select
-              value={selectedTripId}
-              onChange={(e) => {
-                setSelectedTripId(e.target.value);
+          {/* 1. Search-based trip selector (same style as traveller app) */}
+          {!selectedTripId ? (
+            <div className="space-y-3">
+              <div className="space-y-2 rounded-2xl border bg-card p-3.5 text-xs shadow-sm">
+                <p className="font-bold">1. Search your operator&apos;s departures</p>
+                <datalist id="booth-cities">
+                  {CITIES.map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+                <input
+                  list="booth-cities"
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                  placeholder="Leaving from (city or stop)"
+                  className="input"
+                />
+                <input
+                  list="booth-cities"
+                  value={to}
+                  onChange={(e) => setTo(e.target.value)}
+                  placeholder="Going to (city or stop)"
+                  className="input"
+                />
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="input"
+                />
+                <button
+                  type="button"
+                  onClick={runBoothSearch}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary py-2.5 text-xs font-bold text-primary-foreground"
+                >
+                  <Search className="size-3.5" /> Search departures
+                </button>
+              </div>
+
+              {submittedSearch && (
+                <div className="space-y-2 text-xs">
+                  <p className="text-muted-foreground">
+                    {searchQ.isFetching
+                      ? "Searching…"
+                      : searchQ.data?.total
+                        ? `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(
+                            page * PAGE_SIZE,
+                            searchQ.data.total,
+                          )} of ${searchQ.data.total} departure(s)`
+                        : "No matching departures found for your operator."}
+                  </p>
+                  {(searchQ.data?.trips ?? []).map((tr) => (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedTripId(tr.id);
+                        setPickupSeq(tr.matched_pickup_seq);
+                        setDropoffSeq(tr.matched_dropoff_seq);
+                        setSeats([]);
+                      }}
+                      className="w-full rounded-xl border bg-card p-3.5 text-left transition hover:border-primary"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-bold">
+                          {tr.origin} → {tr.destination}
+                        </p>
+                        <span className="font-bold text-accent">
+                          {kwacha(tr.segment_price ?? tr.price)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {day(tr.depart_at)} · {time(tr.depart_at)} → {time(tr.eta_at)} ·{" "}
+                        {tr.bus_name || tr.bus_type} · {tr.seats_left} left
+                      </p>
+                      {tr.service_mode === "enroute_segmented" && (
+                        <p className="mt-1 text-[11px] font-semibold text-primary">
+                          Enroute Segment: {tr.matched_pickup_name} → {tr.matched_dropoff_name}
+                        </p>
+                      )}
+                    </button>
+                  ))}
+                  {searchQ.data && searchQ.data.total > PAGE_SIZE && (
+                    <div className="flex items-center justify-between pt-1">
+                      <button
+                        type="button"
+                        disabled={page <= 1}
+                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                        className="rounded-lg border px-3 py-1.5 font-semibold disabled:opacity-40"
+                      >
+                        ← Previous
+                      </button>
+                      <span className="text-muted-foreground">
+                        Page {page} of {Math.max(1, Math.ceil(searchQ.data.total / PAGE_SIZE))}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!searchQ.data.hasMore}
+                        onClick={() => setPage((p) => p + 1)}
+                        className="rounded-lg border px-3 py-1.5 font-semibold disabled:opacity-40"
+                      >
+                        Next →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedTripId("");
                 setSeats([]);
-                setPickupSeq(undefined);
-                setDropoffSeq(undefined);
               }}
-              className="input mt-1"
+              className="text-xs font-semibold text-primary underline"
             >
-              <option value="">Choose scheduled trip…</option>
-              {bookableTrips.map((tr) => (
-                <option key={tr.id} value={tr.id}>
-                  {tr.origin} → {tr.destination} · {day(tr.depart_at)} {time(tr.depart_at)} (
-                  {tr.bus_name || tr.bus_type})
-                </option>
-              ))}
-            </select>
-          </label>
+              ← Search a different departure
+            </button>
+          )}
 
           {selectedTripId && detailQ.isLoading && (
             <p className="text-xs text-muted-foreground">Loading live seat map…</p>
@@ -1547,6 +1832,13 @@ function DispatcherBoothBookingView() {
 
           {t && seatConfig && (
             <>
+              {isIntermediateBlocked && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-950">
+                  <strong>Origin-priority boarding applies:</strong> Seats from this intermediate
+                  stop only open once a passenger books from an earlier stop up to this stop (or
+                  after the bus departs from the starting station).
+                </div>
+              )}
               {isEnroute && (
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <label className="font-semibold">
@@ -1745,7 +2037,100 @@ function DispatcherInboxView() {
                 <span className="text-[10px] text-muted-foreground">{time(m.created_at)}</span>
               </div>
               <p>{m.message}</p>
-              <div className="flex flex-wrap gap-2">
+              {isToday && t.service_mode === "enroute_segmented" && (t.trip_stops ?? []).length > 0 && (
+              <div className="space-y-2 rounded-xl border bg-background p-3 text-xs">
+                <p className="font-bold text-primary">
+                  Enroute Stop Status Controls (Dispatcher)
+                </p>
+                <div className="space-y-1.5">
+                  {(t.trip_stops ?? []).map((st) => (
+                    <div
+                      key={st.stop_sequence}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-2"
+                    >
+                      <div>
+                        <p className="font-semibold">
+                          #{st.stop_sequence} {st.name}
+                        </p>
+                        <p className="text-[10px] uppercase text-muted-foreground">
+                          Status: {st.stop_status}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {st.stop_status === "pending" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "arrive");
+                                toast.success(`Arrived at ${st.name}`);
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground"
+                          >
+                            Arrived at stop
+                          </button>
+                        )}
+                        {(st.stop_status === "arrived" || st.stop_status === "pending") && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "boarding");
+                                toast.success(`Boarding at ${st.name}`);
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary"
+                          >
+                            Boarding
+                          </button>
+                        )}
+                        {st.stop_status !== "departed" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await verifyService.advanceTripStop(
+                                  t.id,
+                                  st.stop_sequence,
+                                  "depart",
+                                );
+                                toast.success(
+                                  `Departed ${st.name}${
+                                    res.overstayFlagged
+                                      ? ` (${res.overstayFlagged} overstay flagged)`
+                                      : ""
+                                  }`,
+                                );
+                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not update stop");
+                              }
+                            }}
+                            className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-foreground"
+                          >
+                            Departed
+                          </button>
+                        )}
+                        {st.stop_status === "departed" && (
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                            Departed
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-2">
                 {!m.escalated_to_operator && (
                   <button
                     type="button"

@@ -17,7 +17,7 @@ export function AuthPanel({
   allowSignup?: boolean;
   onAuthenticated: () => void;
 }) {
-  const [mode, setMode] = useState<AuthMode>("in");
+  const [mode, setMode] = useState<AuthMode>(allowSignup ? "up" : "in");
   const [busy, setBusy] = useState(false);
 
   const [phoneInput, setPhoneInput] = useState("");
@@ -142,8 +142,8 @@ export function AuthPanel({
   }
 
   const tabs: [AuthMode, string][] = [
-    ["in", "Password"],
     ...(allowSignup ? ([["up", "Sign up"]] as [AuthMode, string][]) : []),
+    ["in", "Password"],
     ["phone_otp", "Phone OTP"],
     ["email_otp", "Email fallback"],
     ["recover", "Forgot password"],
@@ -210,6 +210,30 @@ export function AuthPanel({
           >
             {mode === "in" ? "Sign in" : "Create account"}
           </button>
+          {mode === "up" && (
+            <p className="pt-1 text-center text-xs text-muted-foreground">
+              Already have an account?{" "}
+              <button
+                type="button"
+                onClick={() => setMode("in")}
+                className="font-bold text-primary underline"
+              >
+                Log in
+              </button>
+            </p>
+          )}
+          {mode === "in" && allowSignup && (
+            <p className="pt-1 text-center text-xs text-muted-foreground">
+              New to Trip Agent?{" "}
+              <button
+                type="button"
+                onClick={() => setMode("up")}
+                className="font-bold text-primary underline"
+              >
+                Sign up
+              </button>
+            </p>
+          )}
         </form>
       )}
 

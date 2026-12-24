@@ -2352,9 +2352,11 @@ export interface BoothTicketReceiptDto {
   bus_name: string | null;
   bus_type: string;
   live_status: string;
+  service_mode: string;
   pickup: string | null;
   pickup_time: string | null;
   dropoff: string | null;
+  dropoff_time: string | null;
   total: number;
   payment_method: string;
   payment_status: string;
@@ -2377,9 +2379,11 @@ async function fetchSealedBookingReceiptTx(
     bus_name: string | null;
     bus_type: string;
     live_status: string;
+    service_mode: string;
     pickup: string | null;
     pickup_time: string | null;
     dropoff: string | null;
+    dropoff_time: string | null;
     total: string | number;
     payment_method: string;
     payment_status: string;
@@ -2396,9 +2400,11 @@ async function fetchSealedBookingReceiptTx(
       t.bus_name,
       t.bus_type,
       t.live_status,
+      coalesce(b.service_mode, t.service_mode) AS service_mode,
       p.name AS pickup,
-      p.stop_time AS pickup_time,
+      coalesce(p.scheduled_departure_at, p.stop_time) AS pickup_time,
       d.name AS dropoff,
+      coalesce(d.scheduled_arrival_at, d.stop_time) AS dropoff_time,
       b.total,
       b.payment_method,
       b.payment_status

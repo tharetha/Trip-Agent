@@ -430,7 +430,7 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
           {liveStops.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 border-t pt-3">
               <label className="text-xs font-semibold">
-                Active stop:
+                Current stop (filter manifest):
                 <select
                   value={stopSeq}
                   onChange={(e) => setStopSeq(Number(e.target.value))}
@@ -443,20 +443,9 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
                   ))}
                 </select>
               </label>
-              <button
-                type="button"
-                onClick={() => handleAdvanceStop("arrive")}
-                className="rounded-lg border px-2.5 py-1 text-xs font-semibold hover:bg-muted"
-              >
-                Mark arrived
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAdvanceStop("depart")}
-                className="rounded-lg border px-2.5 py-1 text-xs font-semibold hover:bg-muted"
-              >
-                Mark departed
-              </button>
+              <span className="text-[11px] text-muted-foreground">
+                Stop arrival, boarding &amp; departure statuses are updated by the Dispatcher.
+              </span>
             </div>
           )}
         </div>

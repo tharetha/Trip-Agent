@@ -19,6 +19,8 @@ export interface PrintableTicket {
   pickup: string;
   pickupTime?: string | null;
   dropoff: string;
+  dropoffTime?: string | null;
+  serviceMode?: string | null;
   total?: number | null;
   paymentMethod?: string | null;
   liveStatus?: string | null;
@@ -46,7 +48,15 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
   const seatDisplay = ticket.seatCode ? `${ticket.seatCode} (#${ticket.seat})` : String(ticket.seat);
-  const durationLabel = formatDuration(ticket.depart, ticket.eta);
+  const isSegmentJourney =
+    ticket.serviceMode === "enroute_segmented" ||
+    (Boolean(ticket.pickup) && ticket.pickup !== "Main station" && ticket.pickup.toLowerCase() !== ticket.origin.toLowerCase()) ||
+    (Boolean(ticket.dropoff) && ticket.dropoff !== "Main station" && ticket.dropoff.toLowerCase() !== ticket.destination.toLowerCase());
+  const displayOrigin = isSegmentJourney && ticket.pickup ? ticket.pickup : ticket.origin;
+  const displayDest = isSegmentJourney && ticket.dropoff ? ticket.dropoff : ticket.destination;
+  const displayDepart = isSegmentJourney && ticket.pickupTime ? ticket.pickupTime : ticket.depart;
+  const displayEta = isSegmentJourney && ticket.dropoffTime ? ticket.dropoffTime : ticket.eta;
+  const durationLabel = formatDuration(displayDepart, displayEta);
   const canPrint = typeof window !== "undefined" && typeof window.print === "function";
 
   useEffect(() => {
@@ -82,13 +92,13 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
 
     pdf.setTextColor(20, 20, 20);
     pdf.setFontSize(18);
-    pdf.text(`${time(ticket.depart)}`, 20, 62);
+    pdf.text(`${time(displayDepart)}`, 20, 62);
     pdf.setFontSize(11);
-    pdf.text(ticket.origin, 20, 69);
+    pdf.text(displayOrigin, 20, 69);
     pdf.setFontSize(9);
-    pdf.text(day(ticket.depart), 20, 75);
+    pdf.text(day(displayDepart), 20, 75);
 
-    if (ticket.eta) {
+    if (displayEta) {
       pdf.setDrawColor(140, 140, 140);
       pdf.setLineDashPattern([2, 2], 0);
       pdf.line(58, 60, 148, 60);
@@ -98,9 +108,9 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
         pdf.text(durationLabel, 103, 57, { align: "center" });
       }
       pdf.setFontSize(18);
-      pdf.text(`${time(ticket.eta)}`, 190, 62, { align: "right" });
+      pdf.text(`${time(displayEta)}`, 190, 62, { align: "right" });
       pdf.setFontSize(11);
-      pdf.text(ticket.destination, 190, 69, { align: "right" });
+      pdf.text(displayDest, 190, 69, { align: "right" });
       pdf.setFontSize(9);
       pdf.text("ETA", 190, 75, { align: "right" });
     }
@@ -108,10 +118,13 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
     pdf.setFontSize(11);
     let y = 92;
     const rows = [
+      ...(isSegmentJourney
+        ? [`Segmented bus · Full route: ${ticket.origin} to ${ticket.destination} (${time(ticket.depart)} – ${ticket.eta ? time(ticket.eta) : "—"})`]
+        : []),
       `Passenger: ${ticket.passenger}`,
       `Seat: ${seatDisplay}`,
       `Pick-up: ${ticket.pickup}${ticket.pickupTime ? ` · ${time(ticket.pickupTime)}` : ""}`,
-      `Drop-off: ${ticket.dropoff}`,
+      `Drop-off: ${ticket.dropoff}${ticket.dropoffTime ? ` · ${time(ticket.dropoffTime)}` : ""}`,
       ...(ticket.total != null ? [`Total: ${kwacha(ticket.total)}`] : []),
       `Payment: ${ticket.paymentMethod ? paymentLabel(ticket.paymentMethod) : "Confirmed"} · Paid`,
       ticket.disembarkedAt || ticket.boardingStatus === "disembarked"
@@ -222,12 +235,12 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
           </div>
         )}
 
-        {/* Departure — dotted timeline with duration — Arrival */}
+        {/* Departure — dotted timeline with duration — Arrival (shows selected segment as primary!) */}
         <div className="flex items-center justify-between gap-3">
-          <div className="shrink-0">
-            <p className="text-2xl font-bold leading-none">{time(ticket.depart)}</p>
-            <p className="mt-1 text-sm font-medium">{ticket.origin}</p>
-            <p className="text-xs text-muted-foreground">{day(ticket.depart)}</p>
+          <div className="min-w-0 shrink-0">
+            <p className="text-2xl font-bold leading-none">{time(displayDepart)}</p>
+            <p className="mt-1 text-sm font-medium">{displayOrigin}</p>
+            <p className="text-xs text-muted-foreground">{day(displayDepart)}</p>
           </div>
 
           <div className="flex flex-1 flex-col items-center px-1">
@@ -243,14 +256,22 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
             </div>
           </div>
 
-          <div className="shrink-0 text-right">
+          <div className="min-w-0 shrink-0 text-right">
             <p className="text-2xl font-bold leading-none">
-              {ticket.eta ? time(ticket.eta) : "—"}
+              {displayEta ? time(displayEta) : "—"}
             </p>
-            <p className="mt-1 text-sm font-medium">{ticket.destination}</p>
+            <p className="mt-1 text-sm font-medium">{displayDest}</p>
             <p className="text-xs text-muted-foreground">ETA</p>
           </div>
         </div>
+
+        {isSegmentJourney && (
+          <p className="rounded-lg bg-secondary/70 px-3 py-1.5 text-[11px] text-muted-foreground">
+            <strong className="text-foreground">Segmented bus</strong> · Full route:{" "}
+            {ticket.origin} → {ticket.destination} ({time(ticket.depart)}
+            {ticket.eta ? ` – ${time(ticket.eta)}` : ""})
+          </p>
+        )}
 
         {/* Details grid */}
         <dl className="grid grid-cols-2 gap-3 border-t pt-4 text-sm">

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { withDbContext } from "../../db/client.js";
-import { NotFoundError } from "../../middleware/error-handler.js";
+import { BadRequestError, NotFoundError } from "../../middleware/error-handler.js";
 import { sealQrToken } from "../../utils/qr-crypto.js";
 import { invalidateTripCaches } from "../trips/trips.service.js";
 
@@ -79,6 +79,10 @@ export interface TicketDetailsDto {
   pickup: string | null;
   pickup_time: string | null;
   dropoff: string | null;
+  dropoff_time: string | null;
+  service_mode: string;
+  pickup_stop_sequence: number | null;
+  dropoff_stop_sequence: number | null;
   booking: {
     id: string;
     trip_id: string;
@@ -278,6 +282,46 @@ export async function rateBooking(
   return { ok: true };
 }
 
+export async function cancelMyBooking(userId: string, bookingId: string): Promise<{ ok: true }> {
+  const cancelledTripId = await withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const rows = await tx<{
+      id: string;
+      trip_id: string;
+      status: string;
+      live_status: string;
+      fms_status: string;
+    }[]>`
+      SELECT b.id, b.trip_id, b.status, t.live_status, t.fms_status
+      FROM public.bus_bookings b
+      JOIN public.trips t ON t.id = b.trip_id
+      WHERE b.id = ${bookingId}::uuid AND b.user_id = ${userId}::uuid
+      LIMIT 1
+    `;
+    const booking = rows[0];
+    if (!booking) throw new NotFoundError("Booking not found");
+    if (booking.status === "cancelled") return booking.trip_id;
+    if (booking.status === "boarded") {
+      throw new BadRequestError("Cannot cancel a ticket that has already boarded");
+    }
+    if (booking.fms_status === "ARRIVED" || booking.live_status === "arrived") {
+      throw new BadRequestError("Cannot cancel a completed trip");
+    }
+    if (booking.fms_status === "EN_ROUTE" || booking.live_status === "departed") {
+      throw new BadRequestError("Cannot cancel a trip that has already departed");
+    }
+
+    await tx`
+      UPDATE public.bus_bookings
+      SET status = 'cancelled'
+      WHERE id = ${bookingId}::uuid AND user_id = ${userId}::uuid
+    `;
+    return booking.trip_id;
+  });
+
+  await invalidateTripCaches(cancelledTripId);
+  return { ok: true };
+}
+
 export async function getTicketDetails(
   userId: string,
   code: string,
@@ -308,6 +352,11 @@ export async function getTicketDetails(
         trip_id: string;
         seat_codes: string[];
         hold_expires_at: string | null;
+        service_mode: string | null;
+        pickup_stop_sequence: number | null;
+        dropoff_stop_sequence: number | null;
+        pickup_time: string | null;
+        dropoff_time: string | null;
         trips: NonNullable<TicketDetailsDto["booking"]>["trips"];
       }[]
     >`
@@ -316,6 +365,11 @@ export async function getTicketDetails(
         b.trip_id,
         b.seat_codes,
         b.hold_expires_at,
+        coalesce(b.service_mode, t.service_mode) AS service_mode,
+        b.pickup_stop_sequence,
+        b.dropoff_stop_sequence,
+        coalesce(p.scheduled_departure_at, p.stop_time) AS pickup_time,
+        coalesce(d.scheduled_arrival_at, d.stop_time) AS dropoff_time,
         jsonb_build_object(
           'gps_latitude', t.gps_latitude,
           'gps_longitude', t.gps_longitude,
@@ -331,6 +385,8 @@ export async function getTicketDetails(
         ) AS trips
       FROM public.bus_bookings b
       LEFT JOIN public.trips t ON t.id = b.trip_id
+      LEFT JOIN public.trip_stops p ON p.id = b.pickup_stop_id
+      LEFT JOIN public.trip_stops d ON d.id = b.dropoff_stop_id
       WHERE b.ticket_code = ${normalizedCode}
       LIMIT 1
     `;
@@ -342,6 +398,10 @@ export async function getTicketDetails(
         ...ticket,
         seat_codes: [],
         hold_expires_at: null,
+        dropoff_time: null,
+        service_mode: "direct_express",
+        pickup_stop_sequence: null,
+        dropoff_stop_sequence: null,
         total: Number(ticket.total),
         booking: null,
         updates: [],
@@ -369,6 +429,11 @@ export async function getTicketDetails(
 
     return {
       ...ticket,
+      pickup_time: bookingRow.pickup_time ?? ticket.pickup_time,
+      dropoff_time: bookingRow.dropoff_time ?? null,
+      service_mode: bookingRow.service_mode ?? "direct_express",
+      pickup_stop_sequence: bookingRow.pickup_stop_sequence ?? null,
+      dropoff_stop_sequence: bookingRow.dropoff_stop_sequence ?? null,
       seat_codes: bookingRow.seat_codes ?? [],
       hold_expires_at: bookingRow.hold_expires_at ?? null,
       total: Number(ticket.total),

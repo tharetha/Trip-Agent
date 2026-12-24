@@ -120,6 +120,7 @@ export const tripsService = {
     date: string;
     page?: number;
     limit?: number;
+    operatorId?: string;
   }): Promise<SearchTripsPage> {
     const qs = new URLSearchParams();
     if (params.from) qs.set("from", params.from);
@@ -127,6 +128,7 @@ export const tripsService = {
     if (params.date) qs.set("date", params.date);
     if (params.page) qs.set("page", String(params.page));
     if (params.limit) qs.set("limit", String(params.limit));
+    if (params.operatorId) qs.set("operatorId", params.operatorId);
     return apiFetch<SearchTripsPage>(`/trips/search?${qs.toString()}`, {
       auth: false,
     });

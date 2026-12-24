@@ -9,6 +9,7 @@ import {
 } from "./bookings.schemas.js";
 import {
   bookItinerary,
+  cancelMyBooking,
   getMyTrips,
   getTicketDetails,
   rateBooking,
@@ -43,6 +44,13 @@ bookingsRoutes.post("/:id/rate", async (c) => {
   const { id } = bookingIdParamSchema.parse({ id: c.req.param("id") });
   const body = rateBookingSchema.parse(await c.req.json());
   const res = await rateBooking(auth.userId, id, body);
+  return c.json(res, 200);
+});
+
+bookingsRoutes.post("/:id/cancel", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = bookingIdParamSchema.parse({ id: c.req.param("id") });
+  const res = await cancelMyBooking(auth.userId, id);
   return c.json(res, 200);
 });
 

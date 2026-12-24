@@ -295,15 +295,40 @@ function TravellerMyTrips() {
                     </Link>
                   </Button>
                   {tab === "upcoming" && (
-                    <Button asChild variant="outline">
-                      <Link
-                        to="/ticket/$code"
-                        params={{ code: b.ticket_code }}
-                        search={{ tracking: true }}
-                      >
-                        <MapPin className="size-4" /> Track bus
-                      </Link>
-                    </Button>
+                    <>
+                      <Button asChild variant="outline">
+                        <Link
+                          to="/ticket/$code"
+                          params={{ code: b.ticket_code }}
+                          search={{ tracking: true }}
+                        >
+                          <MapPin className="size-4" /> Track bus
+                        </Link>
+                      </Button>
+                      {b.status === "booked" &&
+                        b.trips.live_status !== "departed" &&
+                        b.trips.live_status !== "arrived" && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="border-destructive/40 text-destructive hover:bg-destructive/5"
+                            onClick={async () => {
+                              if (!window.confirm(`Cancel booking ${b.ticket_code}? Your seats will be released.`)) {
+                                return;
+                              }
+                              try {
+                                await bookingsService.cancelBooking(b.id);
+                                toast.success("Booking cancelled and seats released.");
+                                qc.invalidateQueries({ queryKey: ["my-trips"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not cancel booking");
+                              }
+                            }}
+                          >
+                            Cancel booking
+                          </Button>
+                        )}
+                    </>
                   )}
                 </div>
               </div>

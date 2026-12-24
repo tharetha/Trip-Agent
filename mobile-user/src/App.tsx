@@ -297,6 +297,23 @@ function ExploreTab({
     queryFn: () => tripsService.getDetails(selectedReturnId!),
   });
 
+  useEffect(() => {
+    const t = detailQ.data?.trip;
+    if (!t || t.service_mode !== "enroute_segmented") return;
+    const minSeq =
+      [...(detailQ.data?.stops ?? [])].sort(
+        (a, b) => (a.stop_sequence ?? 999) - (b.stop_sequence ?? 999),
+      )[0]?.stop_sequence ?? 1;
+    const activeP = pickupSeq ?? minSeq;
+    const avail = quoteQ.data?.seatsLeft ?? detailQ.data?.left ?? 0;
+    if (activeP > minSeq && avail <= 0 && !quoteQ.isLoading) {
+      toast.warning(
+        "Origin-priority boarding applies: No seats are currently open from this intermediate stop yet. Seats open once an earlier passenger books up to this stop (or after the bus departs from origin).",
+        { id: "user-origin-priority" },
+      );
+    }
+  }, [detailQ.data, quoteQ.data, quoteQ.isLoading, pickupSeq]);
+
   if (selectedTripId && detailQ.data?.trip) {
     const t = detailQ.data.trip;
     const rt = returnDetailQ.data?.trip;
@@ -313,16 +330,20 @@ function ExploreTab({
     const drops = orderedStops.filter((s) => (s.allow_dropoff ?? s.kind === "dropoff") && (s.stop_sequence ?? 2) > activePickupSeq);
 
     const activeTaken = quoteQ.data?.takenSeats ?? detailQ.data.taken;
+    const activeSeatsLeft = quoteQ.data?.seatsLeft ?? detailQ.data.left;
+    const isIntermediateBlocked =
+      isEnroute && activePickupSeq > minSeq && activeSeatsLeft <= 0 && !quoteQ.isLoading;
     const effectiveBasePrice = quoteQ.data?.basePriceZmw ?? Number(t.price);
     const effectiveSeatConfig = quoteQ.data
       ? {
-          ...t.seat_config,
+          leftCols: t.seat_config?.leftCols ?? 2,
+          rightCols: t.seat_config?.rightCols ?? 2,
           tiers: (t.seat_config?.tiers ?? []).map((tier) => ({
             ...tier,
-            price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? tier.price,
+            price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? null,
           })),
         }
-      : t.seat_config;
+      : { leftCols: t.seat_config?.leftCols ?? 2, rightCols: t.seat_config?.rightCols ?? 2, tiers: [] };
 
     const outboundTotal = seats.reduce(
       (sum, s) => sum + seatTierForSeatNo(s, effectiveBasePrice, effectiveSeatConfig).price,
@@ -415,8 +436,16 @@ function ExploreTab({
             </div>
             <p className="text-[11px] text-muted-foreground">
               Fare for {quoteQ.data?.pickupStopName ?? t.origin} → {quoteQ.data?.dropoffStopName ?? t.destination}:{" "}
-              <strong>{kwacha(effectiveBasePrice)}</strong> · {quoteQ.data?.seatsLeft ?? detailQ.data.left} seats available
+              <strong>{quoteQ.isFetching ? "Updating…" : kwacha(effectiveBasePrice)}</strong> ·{" "}
+              {activeSeatsLeft} seat{activeSeatsLeft === 1 ? "" : "s"} available
             </p>
+            {isIntermediateBlocked && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-50 p-2.5 text-[11px] text-amber-950">
+                <strong>Origin-priority boarding applies:</strong> No seats are currently open from
+                this intermediate stop. Seats open once a passenger books from an earlier stop up to
+                here, or after the bus departs from the starting station.
+              </div>
+            )}
           </div>
         )}
 
@@ -1001,6 +1030,8 @@ function MyTripsTab({
                 pickup: t.pickup ?? "Main station",
                 pickupTime: t.pickup_time,
                 dropoff: t.dropoff ?? "Main station",
+                dropoffTime: t.dropoff_time,
+                serviceMode: t.service_mode,
                 total: t.total,
                 paymentMethod: t.payment_method,
                 liveStatus: t.live_status,
@@ -1037,6 +1068,32 @@ function MyTripsTab({
             </div>
           </div>
         )}
+
+        {t.booking?.id &&
+          t.status === "booked" &&
+          t.live_status !== "departed" &&
+          t.live_status !== "arrived" && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm(`Cancel booking ${t.ticket_code}? Your seats will be released.`)) {
+                  return;
+                }
+                try {
+                  await bookingsService.cancelBooking(t.booking!.id);
+                  toast.success("Booking cancelled and seats released.");
+                  qc.invalidateQueries({ queryKey: ["user-my-trips"] });
+                  qc.invalidateQueries({ queryKey: ["user-ticket", selectedCode] });
+                  onSelectCode(null);
+                } catch (err) {
+                  toast.error(err instanceof Error ? err.message : "Could not cancel booking");
+                }
+              }}
+              className="w-full rounded-xl border border-destructive/40 py-2.5 text-xs font-bold text-destructive"
+            >
+              Cancel Booking
+            </button>
+          )}
 
         {t.booking?.trips && <TripTracking trip={t.booking.trips} />}
       </section>
@@ -1111,6 +1168,29 @@ function MyTripsTab({
               >
                 <MapPin className="size-3.5" /> Ticket & Live Track
               </button>
+              {groupTab === "upcoming" &&
+                b.status === "booked" &&
+                b.trips.live_status !== "departed" &&
+                b.trips.live_status !== "arrived" && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!window.confirm(`Cancel booking ${b.ticket_code}? Your seats will be released.`)) {
+                        return;
+                      }
+                      try {
+                        await bookingsService.cancelBooking(b.id);
+                        toast.success("Booking cancelled and seats released.");
+                        qc.invalidateQueries({ queryKey: ["user-my-trips"] });
+                      } catch (err) {
+                        toast.error(err instanceof Error ? err.message : "Could not cancel booking");
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-xl border border-destructive/40 px-3 py-2 text-xs font-semibold text-destructive"
+                  >
+                    Cancel Trip
+                  </button>
+                )}
               {groupTab === "completed" && !b.my_rating && (
                 <button
                   type="button"

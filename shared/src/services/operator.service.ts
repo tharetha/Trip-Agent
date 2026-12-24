@@ -391,9 +391,11 @@ export interface BoothTicketReceipt {
   bus_name: string | null;
   bus_type: string;
   live_status: string;
+  service_mode?: string | null;
   pickup: string | null;
   pickup_time: string | null;
   dropoff: string | null;
+  dropoff_time?: string | null;
   total: number;
   payment_method: string;
   payment_status: string;

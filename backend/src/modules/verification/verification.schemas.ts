@@ -22,7 +22,7 @@ export const advanceStopParamSchema = z.object({
 });
 
 export const advanceStopBodySchema = z.object({
-  event: z.enum(["arrive", "depart", "skip"]),
+  event: z.enum(["arrive", "boarding", "depart", "skip"]),
 });
 
 export const syncOfflineScansSchema = z.object({

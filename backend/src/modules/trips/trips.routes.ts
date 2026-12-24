@@ -18,6 +18,7 @@ tripsRoutes.get("/search", async (c) => {
     date: c.req.query("date") ?? "",
     page: c.req.query("page") ?? 1,
     limit: c.req.query("limit") ?? 10,
+    operatorId: c.req.query("operatorId") || undefined,
   });
 
   const auth = c.get("auth");

@@ -163,13 +163,14 @@ function Trip() {
   const effectiveBasePrice = quoteQ.data?.basePriceZmw ?? Number(t.price);
   const effectiveSeatConfig = quoteQ.data
     ? {
-        ...t.seat_config,
+        leftCols: t.seat_config?.leftCols ?? 2,
+        rightCols: t.seat_config?.rightCols ?? 2,
         tiers: (t.seat_config?.tiers ?? []).map((tier) => ({
           ...tier,
-          price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? tier.price,
+          price: quoteQ.data?.tierPrices?.[tier.id]?.priceZmw ?? null,
         })),
       }
-    : t.seat_config;
+    : { leftCols: t.seat_config?.leftCols ?? 2, rightCols: t.seat_config?.rightCols ?? 2, tiers: [] };
 
   const outboundTotal = selected.reduce(
     (sum, sNo) => sum + seatTierForSeatNo(sNo, effectiveBasePrice, effectiveSeatConfig).price,
@@ -376,8 +377,16 @@ function Trip() {
                   {quoteQ.data?.dropoffStopName ?? t.destination}
                 </strong>
                 . Origin-priority seats open for intermediate stops once booked from the starting
-                point up to your boarding stop.
+                point up to your boarding stop (or after departure from origin).
               </p>
+              {activePickupSeq > minSeq && left <= 0 && !quoteQ.isLoading && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-50 p-3 text-xs text-amber-950 sm:col-span-2">
+                    <strong>Origin-priority boarding applies:</strong> No seats are currently open
+                    from this intermediate stop yet. Seats become available once an earlier
+                    passenger books up to this stop, or after the bus departs from the starting
+                    station.
+                  </div>
+                )}
             </div>
           )}
           <SeatMap
