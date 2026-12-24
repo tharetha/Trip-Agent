@@ -227,6 +227,13 @@ function ExploreTab({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [date, setDate] = useState("");
+  const [submittedSearch, setSubmittedSearch] = useState<{
+    from: string;
+    to: string;
+    date: string;
+  } | null>(null);
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 10;
   const [roundTrip, setRoundTrip] = useState(false);
   const [returnDate, setReturnDate] = useState("");
   const [pairedReturnId, setPairedReturnId] = useState("");
@@ -239,9 +246,29 @@ function ExploreTab({
   const [busy, setBusy] = useState(false);
 
   const searchQ = useQuery({
-    queryKey: ["user-search", from, to, date],
-    queryFn: () => tripsService.search({ from, to, date }),
+    queryKey: ["user-search", submittedSearch?.from ?? "", submittedSearch?.to ?? "", submittedSearch?.date ?? "", page],
+    enabled: Boolean(submittedSearch),
+    queryFn: () =>
+      tripsService.searchPaged({
+        from: submittedSearch!.from,
+        to: submittedSearch!.to,
+        date: submittedSearch!.date,
+        page,
+        limit: PAGE_SIZE,
+      }),
   });
+
+  function runSearch(next?: { from?: string; to?: string; date?: string }) {
+    const f = (next?.from ?? from).trim();
+    const t = (next?.to ?? to).trim();
+    const d = (next?.date ?? date).trim();
+    if (!f && !t && !d) {
+      toast.info("Enter a departure city, destination, or travel date to search buses.");
+      return;
+    }
+    setPage(1);
+    setSubmittedSearch({ from: f, to: t, date: d });
+  }
 
   const returnSearchQ = useQuery({
     queryKey: ["user-return-search", to, from, returnDate],
@@ -684,6 +711,13 @@ function ExploreTab({
             className="input"
           />
         )}
+        <button
+          type="button"
+          onClick={() => runSearch()}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground"
+        >
+          <Search className="size-4" /> Search buses
+        </button>
       </div>
 
       {/* Quick Explore Shortcuts */}
@@ -709,7 +743,7 @@ function ExploreTab({
       {/* Shifting-Color Animated Trip Agent System Explainer */}
       <TripAgentSpotlight />
 
-      {!from && !to && (
+      {!submittedSearch && (
         <div className="space-y-2">
           <p className="text-xs font-bold uppercase text-muted-foreground">Popular routes</p>
           <div className="grid grid-cols-2 gap-2">
@@ -720,6 +754,7 @@ function ExploreTab({
                 onClick={() => {
                   setFrom(a);
                   setTo(b);
+                  runSearch({ from: a, to: b });
                 }}
                 className="rounded-xl border bg-card p-3 text-left text-xs transition hover:border-accent"
               >
@@ -730,6 +765,9 @@ function ExploreTab({
               </button>
             ))}
           </div>
+          <p className="pt-1 text-center text-[11px] text-muted-foreground">
+            Search your route or tap a popular corridor above to view available departures.
+          </p>
         </div>
       )}
 
@@ -748,90 +786,142 @@ function ExploreTab({
         </select>
       )}
 
-      <div className="space-y-3">
-        {(searchQ.data ?? []).map((t: SearchTrip) => (
-          <article key={t.id} className="rounded-2xl border bg-card p-4 shadow-sm">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-display text-base font-semibold">{t.operator_name}</span>
-              <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-bold">
-                {t.bus_type}
-              </span>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold">
-                {t.service_mode === "enroute_segmented"
-                  ? `Enroute · ${t.stops_count ?? 2} stops`
-                  : "Direct Express"}
-              </span>
-              {t.rating_avg !== null && (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                  <Star className="size-3 fill-amber-500 text-amber-500" /> {t.rating_avg}
-                </span>
-              )}
-              {t.on_time_pct !== null && (
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                  <ShieldCheck className="size-3" /> {t.on_time_pct}%
-                </span>
-              )}
-            </div>
-            <div className="mt-2 flex items-center justify-between">
-              <div>
-                <p className="font-bold">
-                  {time(t.depart_at)} → {time(t.eta_at)}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {t.origin} → {t.destination} · {day(t.depart_at)}
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-lg font-bold text-accent">{kwacha(t.segment_price ?? t.price)}</p>
-                <p className="text-[11px] text-muted-foreground">{t.seats_left} left</p>
-              </div>
-            </div>
-            {t.matched_pickup_name &&
-              t.matched_dropoff_name &&
-              (t.matched_pickup_name !== t.origin || t.matched_dropoff_name !== t.destination) && (
-                <p className="mt-1 text-[11px] font-semibold text-primary">
-                  Segment: {t.matched_pickup_name} → {t.matched_dropoff_name}
-                </p>
-              )}
-            {t.amenities?.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1">
-                {t.amenities.map((a) => (
-                  <span key={a} className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
-                    {a}
-                  </span>
-                ))}
-              </div>
-            )}
-            {(t.driver_name || t.is_permanent) && (
-              <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
-                {t.driver_name && (
-                  <span className="inline-flex items-center gap-1 rounded bg-secondary/70 px-1.5 py-0.5 font-medium text-foreground">
-                    <UserCheck className="size-3 text-primary" /> Driver: {t.driver_name}
-                  </span>
-                )}
-                {t.is_permanent && (
-                  <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
-                    <Repeat className="size-3" /> Weekly route
-                  </span>
-                )}
-              </div>
-            )}
+      {submittedSearch && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <p className="font-semibold text-muted-foreground">
+              {searchQ.isFetching
+                ? "Searching buses…"
+                : searchQ.data?.total
+                  ? `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(
+                      page * PAGE_SIZE,
+                      searchQ.data.total,
+                    )} of ${searchQ.data.total} bus${searchQ.data.total === 1 ? "" : "es"}`
+                  : "No buses match your search."}
+            </p>
             <button
               type="button"
-              disabled={t.seats_left <= 0}
               onClick={() => {
-                setPickupSeq(t.matched_pickup_seq);
-                setDropoffSeq(t.matched_dropoff_seq);
-                setSeats([]);
-                onSelectTrip(t.id, pairedReturnId || null);
+                setSubmittedSearch(null);
+                setPage(1);
+                setFrom("");
+                setTo("");
+                setDate("");
               }}
-              className="mt-3 w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-primary-foreground disabled:opacity-50"
+              className="font-semibold text-primary underline"
             >
-              {t.seats_left <= 0 ? "Sold out" : "Select seats"}
+              Clear search
             </button>
-          </article>
-        ))}
-      </div>
+          </div>
+
+          {(searchQ.data?.trips ?? []).map((t: SearchTrip) => (
+            <article key={t.id} className="rounded-2xl border bg-card p-4 shadow-sm">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-display text-base font-semibold">{t.operator_name}</span>
+                <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-bold">
+                  {t.bus_type}
+                </span>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-semibold">
+                  {t.service_mode === "enroute_segmented"
+                    ? `Enroute · ${t.stops_count ?? 2} stops`
+                    : "Direct Express"}
+                </span>
+                {t.rating_avg !== null && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                    <Star className="size-3 fill-amber-500 text-amber-500" /> {t.rating_avg}
+                  </span>
+                )}
+                {t.on_time_pct !== null && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                    <ShieldCheck className="size-3" /> {t.on_time_pct}%
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 flex items-center justify-between">
+                <div>
+                  <p className="font-bold">
+                    {time(t.depart_at)} → {time(t.eta_at)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {t.origin} → {t.destination} · {day(t.depart_at)}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-lg font-bold text-accent">{kwacha(t.segment_price ?? t.price)}</p>
+                  <p className="text-[11px] text-muted-foreground">{t.seats_left} left</p>
+                </div>
+              </div>
+              {t.matched_pickup_name &&
+                t.matched_dropoff_name &&
+                (t.matched_pickup_name !== t.origin || t.matched_dropoff_name !== t.destination) && (
+                  <p className="mt-1 text-[11px] font-semibold text-primary">
+                    Segment: {t.matched_pickup_name} → {t.matched_dropoff_name}
+                  </p>
+                )}
+              {t.amenities?.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {t.amenities.map((a) => (
+                    <span key={a} className="rounded bg-muted px-1.5 py-0.5 text-[10px]">
+                      {a}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {(t.driver_name || t.is_permanent) && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                  {t.driver_name && (
+                    <span className="inline-flex items-center gap-1 rounded bg-secondary/70 px-1.5 py-0.5 font-medium text-foreground">
+                      <UserCheck className="size-3 text-primary" /> Driver: {t.driver_name}
+                    </span>
+                  )}
+                  {t.is_permanent && (
+                    <span className="inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+                      <Repeat className="size-3" /> Weekly route
+                    </span>
+                  )}
+                </div>
+              )}
+              <button
+                type="button"
+                disabled={t.seats_left <= 0}
+                onClick={() => {
+                  setPickupSeq(t.matched_pickup_seq);
+                  setDropoffSeq(t.matched_dropoff_seq);
+                  setSeats([]);
+                  onSelectTrip(t.id, pairedReturnId || null);
+                }}
+                className="mt-3 w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-primary-foreground disabled:opacity-50"
+              >
+                {t.seats_left <= 0 ? "Sold out" : "Select seats"}
+              </button>
+            </article>
+          ))}
+
+          {searchQ.data && searchQ.data.total > PAGE_SIZE && (
+            <div className="flex items-center justify-between gap-2 pt-2 text-xs">
+              <button
+                type="button"
+                disabled={page <= 1 || searchQ.isFetching}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="rounded-xl border bg-card px-3.5 py-2 font-semibold disabled:opacity-40"
+              >
+                ← Previous
+              </button>
+              <span className="font-semibold text-muted-foreground">
+                Page {page} of {Math.max(1, Math.ceil(searchQ.data.total / PAGE_SIZE))}
+              </span>
+              <button
+                type="button"
+                disabled={!searchQ.data.hasMore || searchQ.isFetching}
+                onClick={() => setPage((p) => p + 1)}
+                className="rounded-xl border bg-card px-3.5 py-2 font-semibold disabled:opacity-40"
+              >
+                Next →
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

@@ -18,6 +18,7 @@ export function gpsIsFresh(updated: string | null, now = Date.now()) {
 }
 
 export function qrToken(raw: string): string | null {
-  const token = raw.trim().replace(/^TA1:/, "");
-  return /^[a-f0-9]{64}$/.test(token) ? token : null;
+  const trimmed = raw.trim();
+  // Opaque Trip Agent AES-256-GCM + Ed25519 sealed QR payload (no readable prefix or PII)
+  return /^[A-Za-z0-9_-]{140,260}$/.test(trimmed) ? trimmed : null;
 }

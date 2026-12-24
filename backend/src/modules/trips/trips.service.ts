@@ -118,12 +118,23 @@ export async function invalidateTripCaches(tripId?: string): Promise<void> {
   ]);
 }
 
+export interface SearchTripsPageResult {
+  trips: SearchTripResult[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}
+
 export async function searchTrips(
   ctx: DbAuthContext,
-  params: { from: string; to: string; date: string },
-): Promise<SearchTripResult[]> {
-  const cacheKey = `trips:search:${params.from.trim().toLowerCase()}:${params.to.trim().toLowerCase()}:${params.date}`;
-  const cached = await cacheGetJson<SearchTripResult[]>(cacheKey);
+  params: { from: string; to: string; date: string; page?: number; limit?: number },
+): Promise<SearchTripsPageResult> {
+  const page = Math.max(1, params.page ?? 1);
+  const limit = Math.min(50, Math.max(1, params.limit ?? 10));
+  const offset = (page - 1) * limit;
+  const cacheKey = `trips:search:${params.from.trim().toLowerCase()}:${params.to.trim().toLowerCase()}:${params.date}:p${page}:l${limit}`;
+  const cached = await cacheGetJson<SearchTripsPageResult>(cacheKey);
   if (cached) return cached;
 
   const dateArg = params.date ? params.date : null;
@@ -140,6 +151,7 @@ export async function searchTrips(
         segment_price: string | number;
         rating_avg: string | number | null;
         distance_km: string | number | null;
+        _total_count: number;
       })[]
     >`
       SELECT id, operator_name, origin, destination, depart_at, eta_at,
@@ -148,17 +160,30 @@ export async function searchTrips(
              service_mode, matched_pickup_seq, matched_dropoff_seq,
              matched_pickup_name, matched_dropoff_name, segment_price, stops_count,
              rating_avg, rating_count, on_time_pct,
-             seats_left, seats_total, pickups, dropoffs
+             seats_left, seats_total, pickups, dropoffs,
+             COUNT(*) OVER()::int AS _total_count
       FROM public.search_trips(${params.from}, ${params.to}, ${dateArg}::date)
+      ORDER BY depart_at ASC
+      LIMIT ${limit}
+      OFFSET ${offset}
     `;
 
-    return rows.map((r) => ({
+    const total = rows[0]?._total_count ?? 0;
+    const trips = rows.map(({ _total_count: _ignored, ...r }) => ({
       ...r,
       price: Number(r.price),
       segment_price: Number(r.segment_price),
       rating_avg: r.rating_avg !== null ? Number(r.rating_avg) : null,
       distance_km: r.distance_km !== null ? Number(r.distance_km) : null,
     }));
+
+    return {
+      trips,
+      total,
+      page,
+      limit,
+      hasMore: offset + trips.length < total,
+    };
   });
 
   await cacheSetJson(cacheKey, result, TRIP_CACHE_TTL_SEC);

@@ -51,7 +51,8 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
 
   useEffect(() => {
     let active = true;
-    QRCode.toDataURL(`TA1:${ticket.token}`, {
+    // Encodes the server-sealed AES-256-GCM + Ed25519 opaque payload directly (gibberish to third-party scanners)
+    QRCode.toDataURL(ticket.token, {
       width: 320,
       margin: 2,
       errorCorrectionLevel: "M",

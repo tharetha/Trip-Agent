@@ -1,3 +1,4 @@
+import { sealQrToken } from "../../utils/qr-crypto.js";
 import { randomInt } from "node:crypto";
 import { getEnv } from "../../config/env.js";
 import { withDbContext } from "../../db/client.js";
@@ -2327,6 +2328,110 @@ export async function lookupBookingByCodePortal(userId: string, code: string) {
   });
 }
 
+export interface PrintableIssuedTicketDto {
+  id: string;
+  seat_no: number;
+  seat_code: string | null;
+  passenger_name: string;
+  passenger_phone: string | null;
+  verification_token: string;
+  used_at: string | null;
+  boarding_status: string | null;
+  disembarked_at: string | null;
+}
+
+export interface BoothTicketReceiptDto {
+  ticket_code: string;
+  operator_name: string;
+  operator_phone: string;
+  origin: string;
+  destination: string;
+  depart_at: string;
+  eta_at: string;
+  delay_minutes: number;
+  bus_name: string | null;
+  bus_type: string;
+  live_status: string;
+  pickup: string | null;
+  pickup_time: string | null;
+  dropoff: string | null;
+  total: number;
+  payment_method: string;
+  payment_status: string;
+  passenger_tickets: PrintableIssuedTicketDto[];
+}
+
+async function fetchSealedBookingReceiptTx(
+  tx: Parameters<Parameters<typeof withDbContext>[1]>[0],
+  bookingId: string,
+): Promise<BoothTicketReceiptDto | null> {
+  const rows = await tx<{
+    ticket_code: string;
+    operator_name: string;
+    operator_phone: string;
+    origin: string;
+    destination: string;
+    depart_at: string;
+    eta_at: string;
+    delay_minutes: number;
+    bus_name: string | null;
+    bus_type: string;
+    live_status: string;
+    pickup: string | null;
+    pickup_time: string | null;
+    dropoff: string | null;
+    total: string | number;
+    payment_method: string;
+    payment_status: string;
+  }[]>`
+    SELECT
+      b.ticket_code,
+      o.name AS operator_name,
+      o.phone AS operator_phone,
+      t.origin,
+      t.destination,
+      t.depart_at,
+      t.eta_at,
+      t.delay_minutes,
+      t.bus_name,
+      t.bus_type,
+      t.live_status,
+      p.name AS pickup,
+      p.stop_time AS pickup_time,
+      d.name AS dropoff,
+      b.total,
+      b.payment_method,
+      b.payment_status
+    FROM public.bus_bookings b
+    JOIN public.trips t ON t.id = b.trip_id
+    JOIN public.operators o ON o.id = t.operator_id
+    LEFT JOIN public.trip_stops p ON p.id = b.pickup_stop_id
+    LEFT JOIN public.trip_stops d ON d.id = b.dropoff_stop_id
+    WHERE b.id = ${bookingId}::uuid
+    LIMIT 1
+  `;
+  const h = rows[0];
+  if (!h) return null;
+
+  const tickets = await tx<PrintableIssuedTicketDto[]>`
+    SELECT
+      id, seat_no, seat_code, passenger_name, passenger_phone,
+      verification_token, used_at, boarding_status, disembarked_at
+    FROM public.passenger_tickets
+    WHERE booking_id = ${bookingId}::uuid
+    ORDER BY seat_no ASC
+  `;
+
+  return {
+    ...h,
+    total: Number(h.total),
+    passenger_tickets: tickets.map((pt) => ({
+      ...pt,
+      verification_token: sealQrToken(pt.verification_token),
+    })),
+  };
+}
+
 export async function confirmCashBookingPortal(userId: string, bookingId: string) {
   const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
   const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
@@ -2345,26 +2450,125 @@ export async function confirmCashBookingPortal(userId: string, bookingId: string
     `;
     const b = rows[0];
     if (!b) throw new NotFoundError("Booking not found");
-    if (b.payment_status === "paid") {
-      const cnt = await tx<{ c: number }[]>`
-        SELECT count(*)::int AS c FROM public.passenger_tickets WHERE booking_id = ${bookingId}::uuid
-      `;
-      return { ok: true as const, alreadyPaid: true, ticketCode: b.ticket_code, qrCount: cnt[0]?.c ?? 0, tripId: b.trip_id };
-    }
+    const alreadyPaid = b.payment_status === "paid";
 
-    await tx`
-      UPDATE public.bus_bookings
-      SET payment_status = 'paid'
-      WHERE id = ${bookingId}::uuid
-    `;
-    const cnt = await tx<{ c: number }[]>`
-      SELECT count(*)::int AS c FROM public.passenger_tickets WHERE booking_id = ${bookingId}::uuid
-    `;
-    return { ok: true as const, alreadyPaid: false, ticketCode: b.ticket_code, qrCount: cnt[0]?.c ?? 0, tripId: b.trip_id };
+    if (!alreadyPaid) {
+      await tx`
+        UPDATE public.bus_bookings
+        SET payment_status = 'paid'
+        WHERE id = ${bookingId}::uuid
+      `;
+    }
+    const receipt = await fetchSealedBookingReceiptTx(tx, bookingId);
+    return {
+      ok: true as const,
+      alreadyPaid,
+      ticketCode: b.ticket_code,
+      qrCount: receipt?.passenger_tickets.length ?? 0,
+      tripId: b.trip_id,
+      receipt,
+    };
   });
 
   await invalidateTripCaches(res.tripId);
-  return { ok: res.ok, alreadyPaid: res.alreadyPaid, ticketCode: res.ticketCode, qrCount: res.qrCount };
+  return {
+    ok: res.ok,
+    alreadyPaid: res.alreadyPaid,
+    ticketCode: res.ticketCode,
+    qrCount: res.qrCount,
+    receipt: res.receipt,
+  };
+}
+
+export async function createBoothBookingPortal(
+  userId: string,
+  input: {
+    tripId: string;
+    passengerName: string;
+    phone: string;
+    seats: number[];
+    passengers?: { seatNo: number; name: string; phone?: string }[];
+    pickupStopId?: string | null;
+    dropoffStopId?: string | null;
+    pickupStopSequence?: number;
+    dropoffStopSequence?: number;
+    paymentMethod: "cash" | "airtel" | "mtn" | "zamtel";
+    paymentRef: string;
+    markPaid: boolean;
+  },
+) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+
+  const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const tripRows = await tx<{ id: string; operator_id: string }[]>`
+      SELECT id, operator_id FROM public.trips
+      WHERE id = ${input.tripId}::uuid AND operator_id = ${operator.id}::uuid
+      LIMIT 1
+    `;
+    if (!tripRows[0]) {
+      throw new ForbiddenError("You can only issue booth tickets for your own operator's trips");
+    }
+
+    const seatCsv = input.seats.join(",");
+    const passengersJson = JSON.stringify(
+      input.passengers && input.passengers.length > 0
+        ? input.passengers
+        : input.seats.map((seatNo) => ({
+            seatNo,
+            name: input.passengerName,
+            phone: input.phone,
+          })),
+    );
+    const refVal =
+      input.paymentRef.trim() ||
+      (input.paymentMethod === "cash" ? "BOOTH-CASH" : "");
+
+    const codeRows = await tx<{ ticket_code: string }[]>`
+      SELECT public.book_seats(
+        ${input.tripId}::uuid,
+        ${input.passengerName},
+        ${input.phone},
+        string_to_array(${seatCsv}, ',')::int[],
+        ${input.pickupStopId ?? null}::uuid,
+        ${input.dropoffStopId ?? null}::uuid,
+        ${input.paymentMethod},
+        ${refVal},
+        ${passengersJson}::text::jsonb,
+        NULL::uuid,
+        ${input.pickupStopSequence ?? null}::int,
+        ${input.dropoffStopSequence ?? null}::int
+      ) AS ticket_code
+    `;
+    const ticketCode = codeRows[0]?.ticket_code;
+    if (!ticketCode) throw new Error("Booth booking failed");
+
+    const bookingRows = await tx<{ id: string }[]>`
+      SELECT id FROM public.bus_bookings WHERE ticket_code = ${ticketCode} LIMIT 1
+    `;
+    const bookingId = bookingRows[0]?.id;
+    if (!bookingId) throw new Error("Could not load newly created booth booking");
+
+    if (input.markPaid) {
+      await tx`
+        UPDATE public.bus_bookings
+        SET payment_status = 'paid'
+        WHERE id = ${bookingId}::uuid
+      `;
+    }
+
+    const receipt = await fetchSealedBookingReceiptTx(tx, bookingId);
+    return {
+      ok: true as const,
+      bookingId,
+      ticketCode,
+      paymentStatus: input.markPaid ? "paid" : "pending",
+      qrCount: receipt?.passenger_tickets.length ?? 0,
+      receipt,
+    };
+  });
+
+  await invalidateTripCaches(input.tripId);
+  return res;
 }
 
 export interface FleetBusDto {

@@ -367,6 +367,39 @@ export interface OperatorAlertsPayload {
   openBreakdownsCount: number;
 }
 
+export interface PrintableIssuedTicket {
+  id: string;
+  seat_no: number;
+  seat_code: string | null;
+  passenger_name: string;
+  passenger_phone: string | null;
+  verification_token: string;
+  used_at: string | null;
+  boarding_status: string | null;
+  disembarked_at: string | null;
+}
+
+export interface BoothTicketReceipt {
+  ticket_code: string;
+  operator_name: string;
+  operator_phone: string;
+  origin: string;
+  destination: string;
+  depart_at: string;
+  eta_at: string;
+  delay_minutes: number;
+  bus_name: string | null;
+  bus_type: string;
+  live_status: string;
+  pickup: string | null;
+  pickup_time: string | null;
+  dropoff: string | null;
+  total: number;
+  payment_method: string;
+  payment_status: string;
+  passenger_tickets: PrintableIssuedTicket[];
+}
+
 export interface BookingLookupResult {
   id: string;
   ticket_code: string;
@@ -887,9 +920,37 @@ export const operatorService = {
     alreadyPaid: boolean;
     ticketCode: string;
     qrCount: number;
+    receipt?: BoothTicketReceipt | null;
   }> {
     return apiFetch(`/operator/bookings/${encodeURIComponent(bookingId)}/confirm-cash`, {
       method: "POST",
+    });
+  },
+
+  createBoothBooking(input: {
+    tripId: string;
+    passengerName: string;
+    phone: string;
+    seats: number[];
+    passengers?: { seatNo: number; name: string; phone?: string }[];
+    pickupStopId?: string | null;
+    dropoffStopId?: string | null;
+    pickupStopSequence?: number;
+    dropoffStopSequence?: number;
+    paymentMethod?: "cash" | "airtel" | "mtn" | "zamtel";
+    paymentRef?: string;
+    markPaid?: boolean;
+  }): Promise<{
+    ok: true;
+    bookingId: string;
+    ticketCode: string;
+    paymentStatus: string;
+    qrCount: number;
+    receipt: BoothTicketReceipt | null;
+  }> {
+    return apiFetch("/operator/bookings/on-behalf", {
+      method: "POST",
+      body: JSON.stringify(input),
     });
   },
 

@@ -16,14 +16,16 @@ tripsRoutes.get("/search", async (c) => {
     from: c.req.query("from") ?? "",
     to: c.req.query("to") ?? "",
     date: c.req.query("date") ?? "",
+    page: c.req.query("page") ?? 1,
+    limit: c.req.query("limit") ?? 10,
   });
 
   const auth = c.get("auth");
-  const trips = await searchTrips(
+  const result = await searchTrips(
     auth ? { role: "authenticated", userId: auth.userId } : { role: "anon" },
     query,
   );
-  return c.json({ trips }, 200);
+  return c.json(result, 200);
 });
 
 tripsRoutes.get("/:id", async (c) => {

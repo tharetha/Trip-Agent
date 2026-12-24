@@ -359,6 +359,30 @@ export const ticketCodeParamSchema = z.object({
   code: z.string().trim().min(4).max(32),
 });
 
+export const boothBookingSchema = z.object({
+  tripId: z.string().uuid("Invalid trip ID"),
+  passengerName: z.string().trim().min(2, "Enter passenger full name").max(160),
+  phone: z.string().trim().min(6, "Enter passenger phone number").max(40),
+  seats: z.array(z.number().int().min(1).max(100)).min(1, "Select at least one seat").max(10),
+  passengers: z
+    .array(
+      z.object({
+        seatNo: z.number().int().min(1).max(100),
+        name: z.string().trim().min(1).max(160),
+        phone: z.string().trim().max(40).optional(),
+      }),
+    )
+    .max(10)
+    .optional(),
+  pickupStopId: z.string().uuid().nullable().optional(),
+  dropoffStopId: z.string().uuid().nullable().optional(),
+  pickupStopSequence: z.number().int().min(1).optional(),
+  dropoffStopSequence: z.number().int().min(2).optional(),
+  paymentMethod: z.enum(["cash", "airtel", "mtn", "zamtel"]).default("cash"),
+  paymentRef: z.string().trim().max(120).optional().default(""),
+  markPaid: z.boolean().default(true),
+});
+
 export const idParamSchema = z.object({
   id: z.string().uuid("Invalid ID"),
 });

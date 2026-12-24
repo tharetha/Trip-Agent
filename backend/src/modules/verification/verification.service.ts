@@ -1,7 +1,7 @@
 import { withDbContext } from "../../db/client.js";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../../middleware/error-handler.js";
 import { invalidateTripCaches } from "../trips/trips.service.js";
-import { sha256Hex, signOfflineManifest } from "../../utils/qr-crypto.js";
+import { openQrToken, sealQrToken, sha256Hex, signOfflineManifest } from "../../utils/qr-crypto.js";
 
 export interface AssignedTripDto {
   id: string;
@@ -42,6 +42,11 @@ export async function verifyPassengerTicket(
     scanSource?: "online" | "offline_sync" | undefined;
   },
 ): Promise<unknown> {
+  const verifiedTokenHex = openQrToken(input.token);
+  if (!verifiedTokenHex) {
+    return { result: "invalid" };
+  }
+
   const effectiveAction = input.action ?? (input.board ? "board" : "inspect");
   if (effectiveAction === "board") {
     const gate = await withDbContext({ role: "authenticated", userId }, async (tx) => {
@@ -84,7 +89,7 @@ export async function verifyPassengerTicket(
   const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
     const rows = await tx<{ result: unknown }[]>`
       SELECT public.verify_passenger_ticket(
-        ${input.token},
+        ${verifiedTokenHex},
         ${input.tripId}::uuid,
         ${input.board},
         ${input.action ?? null},
@@ -277,10 +282,11 @@ export async function getOfflineTripManifest(userId: string, tripId: string) {
       `,
     ]);
 
-    // Never store raw bearer tokens in the offline manifest—hash with SHA-256 so
-    // stolen device storage cannot reconstruct valid QR bearer tokens.
+    // Never store raw bearer tokens or encryption keys in the offline manifest—
+    // hash the sealed encrypted QR payload with SHA-256 so stolen device storage
+    // cannot reconstruct valid QR codes or forge new signatures.
     const entries = rows.map((r) => ({
-      tokenHash: sha256Hex(r.verification_token),
+      tokenHash: sha256Hex(sealQrToken(r.verification_token)),
       passengerName: r.passenger_name,
       passengerPhone: r.passenger_phone,
       seatNo: r.seat_no,

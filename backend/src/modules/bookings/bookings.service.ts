@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { withDbContext } from "../../db/client.js";
 import { NotFoundError } from "../../middleware/error-handler.js";
+import { sealQrToken } from "../../utils/qr-crypto.js";
 import { invalidateTripCaches } from "../trips/trips.service.js";
 
 export interface PassengerDetailInput {
@@ -376,7 +377,11 @@ export async function getTicketDetails(
         trip_id: bookingRow.trip_id,
         seat_codes: bookingRow.seat_codes ?? [],
         hold_expires_at: bookingRow.hold_expires_at ?? null,
-        passenger_tickets: passengerTickets,
+        passenger_tickets: passengerTickets.map((pt) => ({
+          ...pt,
+          // Seal raw bearer token into AES-256-GCM + Ed25519 opaque QR payload
+          verification_token: sealQrToken(pt.verification_token),
+        })),
         trips: bookingRow.trips,
       },
       updates,

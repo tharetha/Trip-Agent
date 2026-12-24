@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const verifyTicketSchema = z.object({
-  token: z.string().trim().min(1),
+  token: z.string().trim().min(1).max(300),
   tripId: z.string().uuid("Invalid trip ID"),
   board: z.boolean().default(false),
   action: z.enum(["inspect", "board", "disembark"]).optional(),
@@ -29,7 +29,7 @@ export const syncOfflineScansSchema = z.object({
   scans: z
     .array(
       z.object({
-        token: z.string().trim().regex(/^[a-f0-9]{64}$/),
+        token: z.string().trim().regex(/^[A-Za-z0-9_-]{140,260}$/),
         tripId: z.string().uuid(),
         action: z.enum(["board", "disembark"]).default("board"),
         stopSequence: z.number().int().min(1).optional(),

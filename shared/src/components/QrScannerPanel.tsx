@@ -533,10 +533,10 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
               setResult(null);
               setIdentity(false);
             }}
-            className="input mt-2 min-h-24 break-all"
-            maxLength={100}
+            className="input mt-2 min-h-24 break-all font-mono text-xs"
+            maxLength={300}
             required
-            placeholder="TA1:…"
+            placeholder="Paste encrypted Trip Agent QR payload…"
           />
         </label>
         <button

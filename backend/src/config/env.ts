@@ -30,6 +30,7 @@ const envSchema = z.object({
   BREVO_SENDER_EMAIL: z.string().optional(),
   BREVO_SENDER_NAME: z.string().default("Trip Agent"),
   QR_SIGNING_PRIVATE_KEY: z.string().optional(),
+  QR_ENCRYPTION_KEY: z.string().min(32).optional(),
   PLATFORM_FEE_PCT: z.coerce.number().min(0).max(50).default(5),
 });
 

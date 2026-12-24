@@ -100,16 +100,36 @@ export interface SegmentQuote {
   tierPrices: Record<string, { priceZmw: number; amountNgwee: number }>;
 }
 
+export interface SearchTripsPage {
+  trips: SearchTrip[];
+  total: number;
+  page: number;
+  limit: number;
+  hasMore: boolean;
+}
+
 export const tripsService = {
-  async search(params: { from: string; to: string; date: string }): Promise<SearchTrip[]> {
+  async search(params: { from: string; to: string; date: string; page?: number; limit?: number }): Promise<SearchTrip[]> {
+    const res = await this.searchPaged(params);
+    return res.trips;
+  },
+
+  async searchPaged(params: {
+    from: string;
+    to: string;
+    date: string;
+    page?: number;
+    limit?: number;
+  }): Promise<SearchTripsPage> {
     const qs = new URLSearchParams();
     if (params.from) qs.set("from", params.from);
     if (params.to) qs.set("to", params.to);
     if (params.date) qs.set("date", params.date);
-    const data = await apiFetch<{ trips: SearchTrip[] }>(`/trips/search?${qs.toString()}`, {
+    if (params.page) qs.set("page", String(params.page));
+    if (params.limit) qs.set("limit", String(params.limit));
+    return apiFetch<SearchTripsPage>(`/trips/search?${qs.toString()}`, {
       auth: false,
     });
-    return data.trips;
   },
 
   async getDetails(id: string, pickupSeq?: number, dropoffSeq?: number): Promise<TripDetails> {

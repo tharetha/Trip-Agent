@@ -4,6 +4,7 @@ import { NotFoundError } from "../../middleware/error-handler.js";
 import {
   activateTemplateSchema,
   addStaffSchema,
+  boothBookingSchema,
   bulkCommitSchema,
   bulkFileSchema,
   createRouteSchema,
@@ -44,6 +45,7 @@ import {
   blockTripSeat,
   commitBulkFmsPortal,
   confirmCashBookingPortal,
+  createBoothBookingPortal,
   createMaintenanceRecordPortal,
   createOperatorRouteWithFares,
   createOperatorTrip,
@@ -490,6 +492,13 @@ operatorsRoutes.get("/bookings/lookup/:code", async (c) => {
   const { code } = ticketCodeParamSchema.parse({ code: c.req.param("code") });
   const booking = await lookupBookingByCodePortal(auth.userId, code);
   return c.json({ booking }, 200);
+});
+
+operatorsRoutes.post("/bookings/on-behalf", async (c) => {
+  const auth = getRequiredAuth(c);
+  const body = boothBookingSchema.parse(await c.req.json());
+  const res = await createBoothBookingPortal(auth.userId, body);
+  return c.json(res, 201);
 });
 
 operatorsRoutes.post("/bookings/:id/confirm-cash", async (c) => {

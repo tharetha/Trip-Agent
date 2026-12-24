@@ -14,7 +14,7 @@ ENV VITE_FIREBASE_PROJECT_ID=$VITE_FIREBASE_PROJECT_ID
 
 WORKDIR /workspace/mobile-crew
 COPY mobile-crew/package.json ./
-RUN npm install
+RUN npm install --no-audit --no-fund --prefer-offline
 
 COPY shared /workspace/shared
 RUN ln -s /workspace/mobile-crew/node_modules /workspace/node_modules
