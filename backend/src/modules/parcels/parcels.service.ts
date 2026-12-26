@@ -222,6 +222,8 @@ export async function createParcelStaff(
     receiverEmail?: string;
     originTerminal: string;
     destinationTerminal: string;
+    originStopSequence?: number;
+    destinationStopSequence?: number;
     weightKg: number;
     dimensions?: string;
     description?: string;
@@ -253,14 +255,83 @@ export async function createParcelStaff(
       depart_at: string;
       bus_name: string | null;
       bus_type: string;
+      service_mode: string;
     }[]>`
-      SELECT id, operator_id, origin, destination, depart_at, bus_name, bus_type
+      SELECT id, operator_id, origin, destination, depart_at, bus_name, bus_type, service_mode
       FROM public.trips
       WHERE id = ${input.tripId}::uuid AND operator_id = ${profile.operator!.id}::uuid
       LIMIT 1
     `;
     const trip = tripRows[0];
     if (!trip) throw new NotFoundError("Selected bus trip not found for your operator");
+
+    let resolvedOrigin = trip.origin;
+    let resolvedDestination = trip.destination;
+    let resolvedOriginSeq: number | null = null;
+    let resolvedDestSeq: number | null = null;
+
+    if (trip.service_mode === "enroute_segmented") {
+      const stopRows = await tx<{ name: string; stop_sequence: number }[]>`
+        SELECT name, coalesce(stop_sequence, 0) AS stop_sequence
+        FROM public.trip_stops
+        WHERE trip_id = ${trip.id}::uuid
+        ORDER BY coalesce(stop_sequence, 999) ASC, stop_time ASC NULLS LAST
+      `;
+
+      // Build canonical ordered stop list (ensure origin is first and destination is last)
+      const ordered: { name: string; seq: number }[] = [];
+      const pushUnique = (name: string, seq: number) => {
+        const clean = name.trim();
+        if (!clean) return;
+        const existing = ordered.find((s) => s.name.toLowerCase() === clean.toLowerCase());
+        if (!existing) ordered.push({ name: clean, seq });
+      };
+      if (stopRows.length > 0) {
+        for (const s of stopRows) {
+          pushUnique(s.name, s.stop_sequence > 0 ? s.stop_sequence : ordered.length + 1);
+        }
+      }
+      if (!ordered.some((s) => s.name.toLowerCase() === trip.origin.trim().toLowerCase())) {
+        ordered.unshift({ name: trip.origin.trim(), seq: 0 });
+      }
+      if (!ordered.some((s) => s.name.toLowerCase() === trip.destination.trim().toLowerCase())) {
+        const maxSeq = ordered.reduce((m, s) => Math.max(m, s.seq), 0);
+        ordered.push({ name: trip.destination.trim(), seq: maxSeq + 1 });
+      }
+
+      const byIdx = ordered.map((s, idx) => ({ name: s.name, seq: idx + 1, rawSeq: s.seq }));
+
+      const originMatch =
+        (input.originStopSequence
+          ? byIdx.find((s) => s.rawSeq === input.originStopSequence || s.seq === input.originStopSequence)
+          : undefined) ??
+        byIdx.find((s) => s.name.toLowerCase() === input.originTerminal.trim().toLowerCase());
+
+      const destMatch =
+        (input.destinationStopSequence
+          ? byIdx.find((s) => s.rawSeq === input.destinationStopSequence || s.seq === input.destinationStopSequence)
+          : undefined) ??
+        byIdx.find((s) => s.name.toLowerCase() === input.destinationTerminal.trim().toLowerCase());
+
+      if (!originMatch || !destMatch) {
+        throw new BadRequestError(
+          "Select valid scheduled departure and destination stops from this segmented trip.",
+          "INVALID_PARCEL_STOP",
+        );
+      }
+
+      if (destMatch.seq <= originMatch.seq) {
+        throw new BadRequestError(
+          `Backward trip error: ${destMatch.name} cannot be selected after ${originMatch.name} on a ${trip.origin} → ${trip.destination} trip. Progress must move forward only.`,
+          "BACKWARD_PARCEL_ROUTE",
+        );
+      }
+
+      resolvedOrigin = originMatch.name;
+      resolvedDestination = destMatch.name;
+      resolvedOriginSeq = originMatch.seq;
+      resolvedDestSeq = destMatch.seq;
+    }
 
     const seqRows = await tx<{ n: string }[]>`SELECT nextval('public.parcel_code_seq')::text AS n`;
     const year = new Date().getFullYear();
@@ -273,6 +344,7 @@ export async function createParcelStaff(
         sender_name, sender_phone, sender_email,
         receiver_name, receiver_phone, receiver_email,
         origin_terminal, destination_terminal,
+        origin_stop_sequence, destination_stop_sequence,
         weight_kg, dimensions, description,
         fee_amount, payment_model, cod_amount,
         payment_status, paid_at, paid_by, payment_method,
@@ -282,7 +354,8 @@ export async function createParcelStaff(
         ${trackingCode}, ${profile.operator!.id}::uuid,
         ${input.senderName}, ${senderPhone}, ${senderEmail},
         ${input.receiverName}, ${receiverPhone}, ${receiverEmail},
-        ${input.originTerminal}, ${input.destinationTerminal},
+        ${resolvedOrigin}, ${resolvedDestination},
+        ${resolvedOriginSeq}, ${resolvedDestSeq},
         ${input.weightKg}, ${input.dimensions || null}, ${input.description || null},
         ${input.feeAmount}, ${input.paymentModel}, ${codAmount},
         ${isSenderPaid ? "collected" : "unpaid"},
@@ -305,8 +378,8 @@ export async function createParcelStaff(
         parcel_id, event_type, terminal_name, description, actor_id, actor_role
       )
       VALUES (
-        ${parcel.id}::uuid, 'created', ${input.originTerminal},
-        ${`Parcel registered at ${input.originTerminal} for ${trip.origin} → ${trip.destination} (${trip.bus_name || trip.bus_type})`},
+        ${parcel.id}::uuid, 'created', ${resolvedOrigin},
+        ${`Parcel registered at ${resolvedOrigin} → ${resolvedDestination} for ${trip.origin} → ${trip.destination} (${trip.bus_name || trip.bus_type})`},
         ${userId}::uuid, ${profile.role!}
       )
     `;
@@ -317,6 +390,8 @@ export async function createParcelStaff(
       createdAt: parcel.created_at,
       operatorName: profile.operator!.name,
       operatorPhone: profile.operator!.phone,
+      resolvedOrigin,
+      resolvedDestination,
       trip,
     };
   });
@@ -327,7 +402,7 @@ export async function createParcelStaff(
     receiverPhone,
     receiverEmail,
     subject: `[Trip Agent] Parcel ${created.trackingCode} booked`,
-    message: `Your parcel ${created.trackingCode} from ${input.senderName} is booked on ${created.trip.bus_name || created.trip.bus_type} (${input.originTerminal} → ${input.destinationTerminal}). Track: /track`,
+    message: `Your parcel ${created.trackingCode} from ${input.senderName} is booked on ${created.trip.bus_name || created.trip.bus_type} (${created.resolvedOrigin} → ${created.resolvedDestination}). Track: /track`,
   });
 
   return {
@@ -345,8 +420,8 @@ export async function createParcelStaff(
     receiverName: input.receiverName,
     receiverPhone,
     receiverEmail,
-    originTerminal: input.originTerminal,
-    destinationTerminal: input.destinationTerminal,
+    originTerminal: created.resolvedOrigin,
+    destinationTerminal: created.resolvedDestination,
     weightKg: input.weightKg,
     trip: created.trip,
     createdAt: created.createdAt,

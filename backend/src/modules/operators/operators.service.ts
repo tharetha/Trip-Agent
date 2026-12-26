@@ -2616,6 +2616,7 @@ export async function getBoothBookingHistoryPortal(userId: string) {
     const rows = await tx<{
       id: string;
       ticket_code: string;
+      trip_id: string;
       passenger_name: string;
       phone: string;
       seats: number;
@@ -2624,11 +2625,14 @@ export async function getBoothBookingHistoryPortal(userId: string) {
       payment_method: string;
       payment_status: string;
       status: string;
+      hold_expires_at: string | null;
       created_at: string;
       depart_at: string;
       eta_at: string;
       origin: string;
       destination: string;
+      bus_name: string | null;
+      live_status: string;
       pickup_name: string | null;
       dropoff_name: string | null;
       is_today: boolean;
@@ -2638,6 +2642,7 @@ export async function getBoothBookingHistoryPortal(userId: string) {
       SELECT
         b.id,
         b.ticket_code,
+        b.trip_id,
         b.passenger_name,
         b.phone,
         b.seats,
@@ -2646,11 +2651,14 @@ export async function getBoothBookingHistoryPortal(userId: string) {
         b.payment_method,
         b.payment_status,
         b.status,
+        b.hold_expires_at,
         b.created_at,
         t.depart_at,
         t.eta_at,
         t.origin,
         t.destination,
+        t.bus_name,
+        t.live_status,
         p.name AS pickup_name,
         d.name AS dropoff_name,
         (to_char(b.created_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') = to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD')) AS is_today,
@@ -2672,7 +2680,7 @@ export async function getBoothBookingHistoryPortal(userId: string) {
     let todayMobileMoney = 0;
     let todayPendingAmount = 0;
 
-    const bookings = rows.map((r) => {
+    const entries = rows.map((r) => {
       const total = Number(r.total);
       if (r.is_today && r.status !== "cancelled") {
         todayCount += 1;
@@ -2687,14 +2695,14 @@ export async function getBoothBookingHistoryPortal(userId: string) {
     });
 
     return {
+      entries,
       todaySummary: {
-        todayCount,
-        todayCashCollected: Number(todayCashCollected.toFixed(2)),
-        todayMobileMoney: Number(todayMobileMoney.toFixed(2)),
-        todayPendingAmount: Number(todayPendingAmount.toFixed(2)),
-        totalInHand: Number(todayCashCollected.toFixed(2)),
+        count: todayCount,
+        cashCollected: Number(todayCashCollected.toFixed(2)),
+        digitalCollected: Number(todayMobileMoney.toFixed(2)),
+        pendingCash: Number(todayPendingAmount.toFixed(2)),
+        totalSales: Number((todayCashCollected + todayMobileMoney).toFixed(2)),
       },
-      bookings,
     };
   });
 }

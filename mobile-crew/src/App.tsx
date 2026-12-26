@@ -2235,6 +2235,8 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
   const [receiverEmail, setReceiverEmail] = useState("");
   const [originTerminal, setOriginTerminal] = useState("");
   const [destinationTerminal, setDestinationTerminal] = useState("");
+  const [originSeq, setOriginSeq] = useState<number>(1);
+  const [destSeq, setDestSeq] = useState<number>(2);
   const [weightKg, setWeightKg] = useState("2");
   const [feeAmount, setFeeAmount] = useState("80");
   const [description, setDescription] = useState("");
@@ -2254,11 +2256,47 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
   });
 
   const availableTrips = (tripsQ.data?.trips ?? []).filter((t) => t.status !== "cancelled");
+  const selectedTrip = availableTrips.find((t) => t.id === tripId) ?? null;
+  const isSegmentedTrip = selectedTrip?.service_mode === "enroute_segmented";
+
+  const tripStopsOrdered = (() => {
+    if (!selectedTrip) return [] as { name: string; seq: number }[];
+    const sorted = [...(selectedTrip.trip_stops ?? [])].sort(
+      (a, b) => (a.stop_sequence ?? 999) - (b.stop_sequence ?? 999),
+    );
+    const list: { name: string; seq: number }[] = [];
+    const pushUnique = (name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      if (!list.some((s) => s.name.toLowerCase() === clean.toLowerCase())) {
+        list.push({ name: clean, seq: list.length + 1 });
+      }
+    };
+    if (sorted.length > 0) {
+      for (const s of sorted) pushUnique(s.name);
+    }
+    if (!list.some((s) => s.name.toLowerCase() === selectedTrip.origin.trim().toLowerCase())) {
+      list.unshift({ name: selectedTrip.origin.trim(), seq: 0 });
+    }
+    if (!list.some((s) => s.name.toLowerCase() === selectedTrip.destination.trim().toLowerCase())) {
+      list.push({ name: selectedTrip.destination.trim(), seq: list.length + 1 });
+    }
+    return list.map((s, idx) => ({ name: s.name, seq: idx + 1 }));
+  })();
+
+  const isBackwardRoute =
+    Boolean(selectedTrip) && isSegmentedTrip && tripStopsOrdered.length >= 2 && destSeq <= originSeq;
 
   async function submitParcel(e: React.FormEvent) {
     e.preventDefault();
-    if (!tripId) {
+    if (!tripId || !selectedTrip) {
       toast.error("Select a bus trip for this parcel.");
+      return;
+    }
+    if (isBackwardRoute) {
+      toast.error(
+        `Backward trip error: ${destinationTerminal} cannot come before or equal ${originTerminal} on a ${selectedTrip.origin} → ${selectedTrip.destination} trip.`,
+      );
       return;
     }
     setCreating(true);
@@ -2271,8 +2309,9 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
         receiverName: receiverName.trim(),
         receiverPhone: receiverPhone.trim(),
         receiverEmail: receiverEmail.trim() || undefined,
-        originTerminal: originTerminal.trim(),
-        destinationTerminal: destinationTerminal.trim(),
+        originTerminal: isSegmentedTrip ? originTerminal.trim() : selectedTrip.origin,
+        destinationTerminal: isSegmentedTrip ? destinationTerminal.trim() : selectedTrip.destination,
+        ...(isSegmentedTrip ? { originStopSequence: originSeq, destinationStopSequence: destSeq } : {}),
         weightKg: Number(weightKg) || 1,
         feeAmount: Number(feeAmount) || 0,
         description: description.trim() || undefined,
@@ -2338,7 +2377,7 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
     if (!desc?.trim()) return;
     try {
       await parcelsService.createException(p.tracking_code, {
-        exceptionType: "delayed",
+        exceptionType: "other",
         description: desc.trim(),
       });
       toast.warning(`Exception logged for ${p.tracking_code}`);
@@ -2411,8 +2450,35 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
                   setTripId(nextId);
                   const tr = availableTrips.find((x) => x.id === nextId);
                   if (tr) {
-                    setOriginTerminal(tr.origin);
-                    setDestinationTerminal(tr.destination);
+                    const sorted = [...(tr.trip_stops ?? [])].sort(
+                      (a, b) => (a.stop_sequence ?? 999) - (b.stop_sequence ?? 999),
+                    );
+                    const stops: { name: string; seq: number }[] = [];
+                    const pushUnique = (name: string) => {
+                      const clean = name.trim();
+                      if (!clean) return;
+                      if (!stops.some((s) => s.name.toLowerCase() === clean.toLowerCase())) {
+                        stops.push({ name: clean, seq: stops.length + 1 });
+                      }
+                    };
+                    if (sorted.length > 0) for (const s of sorted) pushUnique(s.name);
+                    if (!stops.some((s) => s.name.toLowerCase() === tr.origin.trim().toLowerCase())) {
+                      stops.unshift({ name: tr.origin.trim(), seq: 0 });
+                    }
+                    if (
+                      !stops.some((s) => s.name.toLowerCase() === tr.destination.trim().toLowerCase())
+                    ) {
+                      stops.push({ name: tr.destination.trim(), seq: stops.length + 1 });
+                    }
+                    setOriginTerminal(stops[0]?.name ?? tr.origin);
+                    setDestinationTerminal(stops[stops.length - 1]?.name ?? tr.destination);
+                    setOriginSeq(1);
+                    setDestSeq(Math.max(2, stops.length));
+                  } else {
+                    setOriginTerminal("");
+                    setDestinationTerminal("");
+                    setOriginSeq(1);
+                    setDestSeq(2);
                   }
                 }}
                 className="input mt-1"
@@ -2422,27 +2488,98 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
                   <option key={tr.id} value={tr.id}>
                     {tr.origin} → {tr.destination} · {day(tr.depart_at)} {time(tr.depart_at)} (
                     {tr.bus_name || tr.bus_type})
+                    {tr.service_mode === "enroute_segmented" ? " · Segmented" : " · Direct"}
                   </option>
                 ))}
               </select>
             </label>
 
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                required
-                value={originTerminal}
-                onChange={(e) => setOriginTerminal(e.target.value)}
-                placeholder="Origin terminal"
-                className="input"
-              />
-              <input
-                required
-                value={destinationTerminal}
-                onChange={(e) => setDestinationTerminal(e.target.value)}
-                placeholder="Destination terminal"
-                className="input"
-              />
-            </div>
+            {selectedTrip && isSegmentedTrip ? (
+              <div className="space-y-2">
+                <p className="text-[11px] font-medium text-primary">
+                  Segmented route: choose departure &amp; destination stops moving forward along{" "}
+                  <strong>
+                    {selectedTrip.origin} → {selectedTrip.destination}
+                  </strong>
+                  .
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="font-semibold">
+                    Departure stop
+                    <select
+                      required
+                      value={originSeq}
+                      onChange={(e) => {
+                        const seq = Number(e.target.value);
+                        const stop = tripStopsOrdered.find((s) => s.seq === seq);
+                        setOriginSeq(seq);
+                        if (stop) setOriginTerminal(stop.name);
+                      }}
+                      className="input mt-1"
+                    >
+                      {tripStopsOrdered.map((s) => (
+                        <option key={`o-${s.seq}`} value={s.seq}>
+                          #{s.seq} {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="font-semibold">
+                    Destination stop
+                    <select
+                      required
+                      value={destSeq}
+                      onChange={(e) => {
+                        const seq = Number(e.target.value);
+                        const stop = tripStopsOrdered.find((s) => s.seq === seq);
+                        setDestSeq(seq);
+                        if (stop) setDestinationTerminal(stop.name);
+                      }}
+                      className={`input mt-1 ${isBackwardRoute ? "border-destructive ring-1 ring-destructive" : ""}`}
+                    >
+                      {tripStopsOrdered.map((s) => (
+                        <option key={`d-${s.seq}`} value={s.seq}>
+                          #{s.seq} {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {isBackwardRoute && (
+                  <p className="rounded-xl border border-destructive/50 bg-destructive/10 px-3 py-2 text-[11px] font-semibold text-destructive">
+                    Backward trip error: <strong>{destinationTerminal}</strong> (#{destSeq}) must
+                    be ahead of <strong>{originTerminal}</strong> (#{originSeq}) on{" "}
+                    {selectedTrip.origin} → {selectedTrip.destination}.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    required
+                    readOnly
+                    disabled
+                    value={originTerminal}
+                    placeholder="Origin terminal (locked)"
+                    className="input cursor-not-allowed bg-muted/60 text-muted-foreground"
+                  />
+                  <input
+                    required
+                    readOnly
+                    disabled
+                    value={destinationTerminal}
+                    placeholder="Destination terminal (locked)"
+                    className="input cursor-not-allowed bg-muted/60 text-muted-foreground"
+                  />
+                </div>
+                {selectedTrip && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Direct express trip — origin and destination terminals are locked.
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="space-y-2 border-t pt-2">
               <p className="font-bold">Sender</p>
@@ -2573,7 +2710,7 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
             )}
 
             <button
-              disabled={creating}
+              disabled={creating || isBackwardRoute}
               className="w-full rounded-xl bg-primary py-3 text-sm font-bold text-primary-foreground disabled:opacity-50"
             >
               {creating ? "Generating label…" : "Register Parcel & Print QR Label"}

@@ -10,6 +10,8 @@ export const createParcelSchema = z.object({
   receiverEmail: z.string().trim().email().max(255).optional().or(z.literal("")),
   originTerminal: z.string().trim().min(1).max(160),
   destinationTerminal: z.string().trim().min(1).max(160),
+  originStopSequence: z.coerce.number().int().positive().optional(),
+  destinationStopSequence: z.coerce.number().int().positive().optional(),
   weightKg: z.coerce.number().positive().max(500),
   dimensions: z.string().trim().max(80).optional().default(""),
   description: z.string().trim().max(300).optional().default(""),

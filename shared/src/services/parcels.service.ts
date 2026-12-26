@@ -138,6 +138,8 @@ export const parcelsService = {
     receiverEmail?: string;
     originTerminal: string;
     destinationTerminal: string;
+    originStopSequence?: number;
+    destinationStopSequence?: number;
     weightKg: number;
     dimensions?: string;
     description?: string;
@@ -169,7 +171,7 @@ export const parcelsService = {
   },
 
   scanLoad(code: string, tripId?: string): Promise<{ ok: true; trackingCode: string; status: string }> {
-    return apiFetch(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}/scan-load`, {
+    return apiFetch(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}/load`, {
       method: "POST",
       body: JSON.stringify(tripId ? { tripId } : {}),
     });
@@ -201,7 +203,7 @@ export const parcelsService = {
     code: string,
     input: { exceptionType: string; description: string },
   ): Promise<{ id: string; ok: true }> {
-    return apiFetch(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}/exceptions`, {
+    return apiFetch(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}/exception`, {
       method: "POST",
       body: JSON.stringify(input),
     });
@@ -232,7 +234,7 @@ export const parcelsService = {
     phone?: string;
     email?: string;
   }): Promise<{ otpSent: true; channel: "sms" | "email"; devOtp?: string }> {
-    return apiFetch("/parcels/track/request-otp", {
+    return apiFetch("/parcels/public/otp-request", {
       method: "POST",
       body: JSON.stringify(input),
     });
@@ -244,15 +246,15 @@ export const parcelsService = {
     phone?: string;
     email?: string;
   }): Promise<{ sessionToken: string; trackingCode: string }> {
-    return apiFetch("/parcels/track/verify-otp", {
+    return apiFetch("/parcels/public/otp-verify", {
       method: "POST",
       body: JSON.stringify(input),
     });
   },
 
   getPublicTracking(code: string, sessionToken: string): Promise<ParcelDetail> {
-    return apiFetch<ParcelDetail>(`/parcels/track/${encodeURIComponent(code.trim().toUpperCase())}`, {
-      headers: { "x-parcel-token": sessionToken },
+    return apiFetch<ParcelDetail>(`/parcels/public/${encodeURIComponent(code.trim().toUpperCase())}`, {
+      headers: { "X-Parcel-Token": sessionToken },
     });
   },
 
@@ -261,9 +263,9 @@ export const parcelsService = {
     sessionToken: string,
     input: { exceptionType: string; description: string },
   ): Promise<{ ticketId: string; ok: true }> {
-    return apiFetch(`/parcels/track/${encodeURIComponent(code.trim().toUpperCase())}/issues`, {
+    return apiFetch(`/parcels/public/${encodeURIComponent(code.trim().toUpperCase())}/issue`, {
       method: "POST",
-      headers: { "x-parcel-token": sessionToken },
+      headers: { "X-Parcel-Token": sessionToken },
       body: JSON.stringify(input),
     });
   },
