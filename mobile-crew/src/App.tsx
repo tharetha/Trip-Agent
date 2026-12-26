@@ -7,11 +7,14 @@ import {
   Bell,
   BusFront,
   CheckCircle2,
+  History,
   LogOut,
   MessageSquare,
   Navigation,
+  Package,
   Phone,
   Play,
+  Printer,
   Radio,
   ScanLine,
   Search,
@@ -23,6 +26,12 @@ import {
 import { toast } from "sonner";
 import { AuthPanel } from "@shared/components/AuthPanel";
 import { DigitalTicket } from "@shared/components/DigitalTicket";
+import { ParcelInvoice } from "@shared/components/ParcelInvoice";
+import {
+  PassengerBioFields,
+  defaultPassengerBio,
+  type PassengerBioValue,
+} from "@shared/components/PassengerBioFields";
 import { ProfilePanel } from "@shared/components/ProfilePanel";
 import { QrScannerPanel } from "@shared/components/QrScannerPanel";
 import { SeatMap } from "@shared/components/SeatMap";
@@ -40,10 +49,15 @@ import {
   type BookingLookupResult,
   type BoothTicketReceipt,
 } from "@shared/services/operator.service";
+import {
+  parcelsService,
+  type CreatedParcelInvoice,
+  type ParcelRecord,
+} from "@shared/services/parcels.service";
 import { tripsService } from "@shared/services/trips.service";
 import { verifyService } from "@shared/services/verify.service";
 
-type CrewTab = "driver" | "verify" | "dispatch" | "cash" | "booth" | "inbox" | "account";
+type CrewTab = "driver" | "verify" | "dispatch" | "cash" | "booth" | "parcels" | "inbox" | "account";
 
 export function App() {
   const { user, ready } = useSession();
@@ -184,6 +198,9 @@ export function App() {
             {tab === "booth" && isDispatcher && (
               <DispatcherBoothBookingView operatorId={user.operatorId ?? ""} />
             )}
+            {tab === "parcels" && isDispatcher && (
+              <DispatcherParcelsView operatorId={user.operatorId ?? ""} />
+            )}
             {tab === "inbox" && isDispatcher && <DispatcherInboxView />}
 
             {tab === "account" && <CrewProfileView onUpdated={() => qc.invalidateQueries()} />}
@@ -212,6 +229,12 @@ export function App() {
                 icon={<TicketPlus className="size-4" />}
                 label="Book"
                 onClick={() => setTab("booth")}
+              />
+              <NavBtn
+                active={tab === "parcels"}
+                icon={<Package className="size-4" />}
+                label="Parcels"
+                onClick={() => setTab("parcels")}
               />
               <NavBtn
                 active={tab === "inbox"}
@@ -753,100 +776,7 @@ function DriverDashboardView({
                     </div>
                   )}
 
-                  {isToday && t.service_mode === "enroute_segmented" && (t.trip_stops ?? []).length > 0 && (
-              <div className="space-y-2 rounded-xl border bg-background p-3 text-xs">
-                <p className="font-bold text-primary">
-                  Enroute Stop Status Controls (Dispatcher)
-                </p>
-                <div className="space-y-1.5">
-                  {(t.trip_stops ?? []).map((st) => (
-                    <div
-                      key={st.stop_sequence}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-2"
-                    >
-                      <div>
-                        <p className="font-semibold">
-                          #{st.stop_sequence} {st.name}
-                        </p>
-                        <p className="text-[10px] uppercase text-muted-foreground">
-                          Status: {st.stop_status}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {st.stop_status === "pending" && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "arrive");
-                                toast.success(`Arrived at ${st.name}`);
-                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Could not update stop");
-                              }
-                            }}
-                            className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground"
-                          >
-                            Arrived at stop
-                          </button>
-                        )}
-                        {(st.stop_status === "arrived" || st.stop_status === "pending") && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "boarding");
-                                toast.success(`Boarding at ${st.name}`);
-                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Could not update stop");
-                              }
-                            }}
-                            className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary"
-                          >
-                            Boarding
-                          </button>
-                        )}
-                        {st.stop_status !== "departed" && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await verifyService.advanceTripStop(
-                                  t.id,
-                                  st.stop_sequence,
-                                  "depart",
-                                );
-                                toast.success(
-                                  `Departed ${st.name}${
-                                    res.overstayFlagged
-                                      ? ` (${res.overstayFlagged} overstay flagged)`
-                                      : ""
-                                  }`,
-                                );
-                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Could not update stop");
-                              }
-                            }}
-                            className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-foreground"
-                          >
-                            Departed
-                          </button>
-                        )}
-                        {st.stop_status === "departed" && (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            Departed
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2">
                     {!hasDispatcher && (!t.fms_status || t.fms_status === "ASSIGNED" || t.fms_status === "UNASSIGNED") && (
                       <button
                         type="button"
@@ -959,6 +889,7 @@ function ConductorDashboardView({
           Download trip manifests before departure so QR verification continues offline.
         </p>
       </div>
+      <CrewParcelLoadCard trips={tripsQ.data ?? []} />
 
       <QrScannerPanel {...(defaultTripId ? { defaultTripId } : {})} />
 
@@ -1468,6 +1399,7 @@ function DispatcherCashPayView() {
 
 function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
   const qc = useQueryClient();
+  const [subTab, setSubTab] = useState<"new" | "history">("new");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [date, setDate] = useState("");
@@ -1480,18 +1412,25 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
   const PAGE_SIZE = 10;
 
   const [selectedTripId, setSelectedTripId] = useState("");
+  const [selectedSegmentPrice, setSelectedSegmentPrice] = useState<number | null>(null);
   const [pickupSeq, setPickupSeq] = useState<number | undefined>(undefined);
   const [dropoffSeq, setDropoffSeq] = useState<number | undefined>(undefined);
   const [seats, setSeats] = useState<number[]>([]);
   const [passengerName, setPassengerName] = useState("");
   const [phone, setPhone] = useState("");
-  const [extraNames, setExtraNames] = useState<Record<number, string>>({});
+  const [seatBios, setSeatBios] = useState<Record<number, PassengerBioValue>>({});
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "airtel" | "mtn" | "zamtel">("cash");
   const [paymentRef, setPaymentRef] = useState("");
   const [markPaid, setMarkPaid] = useState(true);
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<BoothTicketReceipt | null>(null);
   const [pendingCode, setPendingCode] = useState<string | null>(null);
+
+  const historyQ = useQuery({
+    queryKey: ["dispatcher-booth-history"],
+    enabled: subTab === "history",
+    queryFn: () => operatorService.getBoothHistory(),
+  });
 
   const searchQ = useQuery({
     queryKey: [
@@ -1555,7 +1494,9 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
   const activeTaken = quoteQ.data?.takenSeats ?? detailQ.data?.taken ?? [];
   const activeSeatsLeft = quoteQ.data?.seatsLeft ?? detailQ.data?.left ?? 0;
   const isIntermediateBlocked = isEnroute && activePickupSeq > minSeq && activeSeatsLeft <= 0 && !quoteQ.isLoading;
-  const basePrice = quoteQ.data?.basePriceZmw ?? Number(t?.price ?? 0);
+  const basePrice =
+    quoteQ.data?.basePriceZmw ??
+    (isEnroute && selectedSegmentPrice !== null ? selectedSegmentPrice : Number(t?.price ?? 0));
 
   useEffect(() => {
     if (isIntermediateBlocked) {
@@ -1608,11 +1549,18 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
       return;
     }
     const orderedSeats = [...seats].sort((a, b) => a - b);
-    const passengers = orderedSeats.map((seatNo, idx) => ({
-      seatNo,
-      name: idx === 0 ? passengerName.trim() : (extraNames[seatNo]?.trim() || passengerName.trim()),
-      phone: phone.trim(),
-    }));
+    const passengers = orderedSeats.map((seatNo, idx) => {
+      const bio = seatBios[seatNo] ?? defaultPassengerBio();
+      return {
+        seatNo,
+        name: idx === 0 ? passengerName.trim() : (bio.name.trim() || passengerName.trim()),
+        phone: phone.trim(),
+        gender: bio.gender,
+        ageRange: bio.ageRange,
+        hasInfant: bio.hasInfant,
+        healthNotes: bio.healthNotes.trim() || undefined,
+      };
+    });
     const pStop = orderedStops.find((s) => (s.stop_sequence ?? 1) === activePickupSeq);
     const dStop = orderedStops.find((s) => (s.stop_sequence ?? 2) === activeDropoffSeq);
 
@@ -1643,6 +1591,7 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
       qc.invalidateQueries({ queryKey: ["booth-trip-detail", selectedTripId] });
       qc.invalidateQueries({ queryKey: ["booth-trip-quote", selectedTripId] });
       qc.invalidateQueries({ queryKey: ["dispatcher-booth-trips"] });
+      qc.invalidateQueries({ queryKey: ["dispatcher-booth-history"] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not issue booth ticket");
     } finally {
@@ -1655,12 +1604,122 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
       <div>
         <h1 className="text-xl font-bold">Booth Walk-In Booking</h1>
         <p className="text-xs text-muted-foreground">
-          Book seats on behalf of walk-in passengers without a smartphone, collect cash, and print
-          their encrypted QR boarding pass right away.
+          Book seats on behalf of walk-in passengers, print encrypted QR tickets, and reconcile
+          daily booth cash sales.
         </p>
       </div>
 
-      {receipt && receipt.passenger_tickets.length > 0 ? (
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setSubTab("new")}
+          className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+            subTab === "new" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+          }`}
+        >
+          <TicketPlus className="mr-1 inline size-3.5" /> New Walk-In
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("history");
+            historyQ.refetch();
+          }}
+          className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+            subTab === "history" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+          }`}
+        >
+          <History className="mr-1 inline size-3.5" /> History &amp; Daily Sales
+        </button>
+      </div>
+
+      {subTab === "history" ? (
+        <div className="space-y-3 text-xs">
+          {historyQ.data?.todaySummary && (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border bg-card p-3">
+                <p className="text-[10px] font-semibold uppercase text-muted-foreground">
+                  Cash in hand (today)
+                </p>
+                <p className="mt-0.5 text-lg font-bold text-primary">
+                  {kwacha(historyQ.data.todaySummary.cashCollected)}
+                </p>
+              </div>
+              <div className="rounded-xl border bg-card p-3">
+                <p className="text-[10px] font-semibold uppercase text-muted-foreground">
+                  Total booth sales ({historyQ.data.todaySummary.count})
+                </p>
+                <p className="mt-0.5 text-lg font-bold">
+                  {kwacha(historyQ.data.todaySummary.totalSales)}
+                </p>
+                {historyQ.data.todaySummary.pendingCash > 0 && (
+                  <p className="text-[10px] text-amber-700">
+                    Pending cash: {kwacha(historyQ.data.todaySummary.pendingCash)}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {historyQ.isLoading && (
+            <p className="rounded-xl border bg-card p-4 text-muted-foreground">
+              Loading booth history…
+            </p>
+          )}
+          {!historyQ.isLoading && (historyQ.data?.entries ?? []).length === 0 && (
+            <p className="rounded-xl border bg-card p-4 text-center text-muted-foreground">
+              No booth bookings recorded yet.
+            </p>
+          )}
+          {(historyQ.data?.entries ?? []).map((b) => (
+            <div key={b.id} className="space-y-2 rounded-xl border bg-card p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-mono text-sm font-bold text-primary">{b.ticket_code}</p>
+                  <p className="font-semibold">
+                    {b.passenger_name} · {b.phone}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {b.origin} → {b.destination} · {day(b.depart_at)} {time(b.depart_at)}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Seats: {b.seat_codes?.join(", ") || b.seats} · {kwacha(b.total)} ·{" "}
+                    {paymentLabel(b.payment_method)}
+                  </p>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                    b.status === "cancelled"
+                      ? "bg-muted text-muted-foreground"
+                      : b.payment_status === "paid"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
+                  }`}
+                >
+                  {b.status === "cancelled" ? "cancelled" : b.payment_status}
+                </span>
+              </div>
+              {b.payment_status === "paid" && b.status !== "cancelled" && !b.is_past && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const rec = await operatorService.getBookingReceipt(b.id);
+                      setReceipt(rec);
+                      setSubTab("new");
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "Could not load ticket");
+                    }
+                  }}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-primary/40 bg-primary/5 py-2 font-bold text-primary"
+                >
+                  <Printer className="size-3.5" /> Reprint QR Ticket
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : receipt && receipt.passenger_tickets.length > 0 ? (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 p-3 text-xs font-bold text-emerald-900">
             <span className="inline-flex items-center gap-1.5">
@@ -1672,7 +1731,7 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
                 setReceipt(null);
                 setPassengerName("");
                 setPhone("");
-                setExtraNames({});
+                setSeatBios({});
                 setPaymentRef("");
               }}
               className="rounded-lg border border-emerald-600/40 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900"
@@ -1684,11 +1743,11 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
         </div>
       ) : pendingCode ? (
         <div className="space-y-3 rounded-2xl border bg-card p-5 text-center text-xs">
-          <p className="text-muted-foreground">Walk-in booking reserved (unpaid)</p>
+          <p className="text-muted-foreground">Walk-in booking reserved (unpaid · 24h hold)</p>
           <p className="font-mono text-2xl font-bold text-primary">{pendingCode}</p>
           <p className="text-muted-foreground">
-            Collect cash in the <strong>Cash Pay</strong> tab using this code to unlock and print
-            the QR ticket.
+            Collect cash in the <strong>Cash Pay</strong> tab within 24 hours using this code to
+            unlock and print the QR ticket before the seat is reclaimed.
           </p>
           <button
             type="button"
@@ -1696,7 +1755,7 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
               setPendingCode(null);
               setPassengerName("");
               setPhone("");
-              setExtraNames({});
+              setSeatBios({});
             }}
             className="w-full rounded-xl bg-primary py-2.5 font-bold text-primary-foreground"
           >
@@ -1762,6 +1821,7 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
                       type="button"
                       onClick={() => {
                         setSelectedTripId(tr.id);
+                        setSelectedSegmentPrice(tr.segment_price ?? tr.price);
                         setPickupSeq(tr.matched_pickup_seq);
                         setDropoffSeq(tr.matched_dropoff_seq);
                         setSeats([]);
@@ -1921,15 +1981,14 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
                 />
                 {[...seats]
                   .sort((a, b) => a - b)
-                  .slice(1)
-                  .map((seatNo) => (
-                    <input
+                  .map((seatNo, idx) => (
+                    <PassengerBioFields
                       key={seatNo}
-                      required
-                      value={extraNames[seatNo] ?? ""}
-                      onChange={(e) => setExtraNames({ ...extraNames, [seatNo]: e.target.value })}
-                      placeholder={`Passenger name for seat #${seatNo}`}
-                      className="input"
+                      seatCode={String(seatNo)}
+                      isLead={idx === 0}
+                      compact
+                      value={seatBios[seatNo] ?? defaultPassengerBio()}
+                      onChange={(next) => setSeatBios((prev) => ({ ...prev, [seatNo]: next }))}
                     />
                   ))}
 
@@ -1973,6 +2032,12 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
                   />
                   Payment collected now — generate &amp; print QR immediately
                 </label>
+                {!markPaid && paymentMethod === "cash" && (
+                  <p className="text-[11px] text-amber-800">
+                    Unpaid cash reservations are held for <strong>24 hours</strong> before seats
+                    are automatically reclaimed.
+                  </p>
+                )}
 
                 <button
                   disabled={busy || seats.length === 0}
@@ -2037,100 +2102,7 @@ function DispatcherInboxView() {
                 <span className="text-[10px] text-muted-foreground">{time(m.created_at)}</span>
               </div>
               <p>{m.message}</p>
-              {isToday && t.service_mode === "enroute_segmented" && (t.trip_stops ?? []).length > 0 && (
-              <div className="space-y-2 rounded-xl border bg-background p-3 text-xs">
-                <p className="font-bold text-primary">
-                  Enroute Stop Status Controls (Dispatcher)
-                </p>
-                <div className="space-y-1.5">
-                  {(t.trip_stops ?? []).map((st) => (
-                    <div
-                      key={st.stop_sequence}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-2.5 py-2"
-                    >
-                      <div>
-                        <p className="font-semibold">
-                          #{st.stop_sequence} {st.name}
-                        </p>
-                        <p className="text-[10px] uppercase text-muted-foreground">
-                          Status: {st.stop_status}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {st.stop_status === "pending" && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "arrive");
-                                toast.success(`Arrived at ${st.name}`);
-                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Could not update stop");
-                              }
-                            }}
-                            className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground"
-                          >
-                            Arrived at stop
-                          </button>
-                        )}
-                        {(st.stop_status === "arrived" || st.stop_status === "pending") && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await verifyService.advanceTripStop(t.id, st.stop_sequence, "boarding");
-                                toast.success(`Boarding at ${st.name}`);
-                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Could not update stop");
-                              }
-                            }}
-                            className="rounded-lg border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary"
-                          >
-                            Boarding
-                          </button>
-                        )}
-                        {st.stop_status !== "departed" && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await verifyService.advanceTripStop(
-                                  t.id,
-                                  st.stop_sequence,
-                                  "depart",
-                                );
-                                toast.success(
-                                  `Departed ${st.name}${
-                                    res.overstayFlagged
-                                      ? ` (${res.overstayFlagged} overstay flagged)`
-                                      : ""
-                                  }`,
-                                );
-                                qc.invalidateQueries({ queryKey: ["dispatcher-trips"] });
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Could not update stop");
-                              }
-                            }}
-                            className="rounded-lg bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-foreground"
-                          >
-                            Departed
-                          </button>
-                        )}
-                        {st.stop_status === "departed" && (
-                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                            Departed
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2">
                 {!m.escalated_to_operator && (
                   <button
                     type="button"
@@ -2179,6 +2151,551 @@ function CrewProfileView({ onUpdated }: { onUpdated: () => void }) {
             ? "Dedicated conductors are active for your operator. Use Driver Ops for trip start, GPS telemetry, and passenger follow-ups."
             : "No dedicated conductors assigned for your operator — QR boarding fallback is enabled on your account."}
         </p>
+      )}
+    </section>
+  );
+}
+
+function CrewParcelLoadCard({ trips }: { trips: DriverTrip[] }) {
+  const [code, setCode] = useState("");
+  const [tripId, setTripId] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function handleLoad(e: React.FormEvent) {
+    e.preventDefault();
+    if (!code.trim()) return;
+    setBusy(true);
+    try {
+      const res = await parcelsService.scanLoad(code.trim(), tripId || undefined);
+      toast.success(`Parcel ${res.trackingCode} marked loaded on bus!`);
+      setCode("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not load parcel");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={handleLoad} className="space-y-2 rounded-xl border bg-card p-3.5 text-xs">
+      <p className="flex items-center gap-1.5 font-bold text-primary">
+        <Package className="size-4" /> Scan / Load Parcel onto Bus
+      </p>
+      <p className="text-[11px] text-muted-foreground">
+        Enter or scan the parcel code (TA-YYYY-NNNNNN) when placing it in the luggage bay.
+      </p>
+      <div className="flex gap-2">
+        <input
+          value={code}
+          onChange={(e) => setCode(e.target.value.toUpperCase())}
+          placeholder="TA-2026-000001"
+          className="input flex-1 font-mono uppercase"
+        />
+        <button
+          disabled={busy || !code.trim()}
+          className="rounded-xl bg-primary px-3 py-2 font-bold text-primary-foreground disabled:opacity-50"
+        >
+          {busy ? "…" : "Load"}
+        </button>
+      </div>
+      {trips.length > 0 && (
+        <select
+          value={tripId}
+          onChange={(e) => setTripId(e.target.value)}
+          className="input text-[11px]"
+        >
+          <option value="">Keep booked trip binding</option>
+          {trips.map((tr) => (
+            <option key={tr.id} value={tr.id}>
+              Bind to: {tr.origin} → {tr.destination} ({tr.bus_name || tr.bus_type})
+            </option>
+          ))}
+        </select>
+      )}
+    </form>
+  );
+}
+
+function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
+  const qc = useQueryClient();
+  const [subTab, setSubTab] = useState<"queue" | "book">("queue");
+  const [filter, setFilter] = useState<string>("");
+  const [invoice, setInvoice] = useState<CreatedParcelInvoice | null>(null);
+  const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
+  const [busyCode, setBusyCode] = useState<string | null>(null);
+  const [lookupCode, setLookupCode] = useState("");
+
+  // Booking form state
+  const [tripId, setTripId] = useState("");
+  const [senderName, setSenderName] = useState("");
+  const [senderPhone, setSenderPhone] = useState("");
+  const [senderEmail, setSenderEmail] = useState("");
+  const [receiverName, setReceiverName] = useState("");
+  const [receiverPhone, setReceiverPhone] = useState("");
+  const [receiverEmail, setReceiverEmail] = useState("");
+  const [originTerminal, setOriginTerminal] = useState("");
+  const [destinationTerminal, setDestinationTerminal] = useState("");
+  const [weightKg, setWeightKg] = useState("2");
+  const [feeAmount, setFeeAmount] = useState("80");
+  const [description, setDescription] = useState("");
+  const [paymentModel, setPaymentModel] = useState<"sender_pays" | "receiver_pays">("sender_pays");
+  const [paymentMethod, setPaymentMethod] = useState<"cash" | "mobile_money">("cash");
+  const [creating, setCreating] = useState(false);
+
+  const parcelsQ = useQuery({
+    queryKey: ["dispatcher-parcels", filter],
+    queryFn: () => parcelsService.listStaff(filter ? { status: filter } : undefined),
+  });
+
+  const tripsQ = useQuery({
+    queryKey: ["dispatcher-parcel-trips", operatorId],
+    enabled: subTab === "book",
+    queryFn: () => operatorService.getDashboard(0),
+  });
+
+  const availableTrips = (tripsQ.data?.trips ?? []).filter((t) => t.status !== "cancelled");
+
+  async function submitParcel(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tripId) {
+      toast.error("Select a bus trip for this parcel.");
+      return;
+    }
+    setCreating(true);
+    try {
+      const created = await parcelsService.create({
+        tripId,
+        senderName: senderName.trim(),
+        senderPhone: senderPhone.trim(),
+        senderEmail: senderEmail.trim() || undefined,
+        receiverName: receiverName.trim(),
+        receiverPhone: receiverPhone.trim(),
+        receiverEmail: receiverEmail.trim() || undefined,
+        originTerminal: originTerminal.trim(),
+        destinationTerminal: destinationTerminal.trim(),
+        weightKg: Number(weightKg) || 1,
+        feeAmount: Number(feeAmount) || 0,
+        description: description.trim() || undefined,
+        paymentModel,
+        codAmount: paymentModel === "receiver_pays" ? Number(feeAmount) || 0 : null,
+        paymentMethod,
+      });
+      setInvoice(created);
+      setSenderName("");
+      setSenderPhone("");
+      setSenderEmail("");
+      setReceiverName("");
+      setReceiverPhone("");
+      setReceiverEmail("");
+      setDescription("");
+      qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+      toast.success(`Parcel ${created.trackingCode} registered! Print invoice label.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not register parcel");
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function handleConfirmArrival(p: ParcelRecord) {
+    setBusyCode(p.tracking_code);
+    try {
+      const res = await parcelsService.confirmArrival(p.tracking_code);
+      toast.success(
+        res.devPickupOtp
+          ? `Ready for pickup! Dev OTP: ${res.devPickupOtp}`
+          : `Ready for pickup — 6-digit Pickup OTP sent to receiver!`,
+      );
+      qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not confirm arrival");
+    } finally {
+      setBusyCode(null);
+    }
+  }
+
+  async function handleCompletePickup(p: ParcelRecord) {
+    const otp = (otpInputs[p.tracking_code] ?? "").trim();
+    if (otp.length !== 6) {
+      toast.error("Enter the receiver's 6-digit Pickup OTP first.");
+      return;
+    }
+    setBusyCode(p.tracking_code);
+    try {
+      await parcelsService.completePickup(p.tracking_code, { pickupOtp: otp, paymentMethod: "cash" });
+      toast.success(`Parcel ${p.tracking_code} released to receiver!`);
+      setOtpInputs((prev) => ({ ...prev, [p.tracking_code]: "" }));
+      qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Invalid pickup OTP");
+    } finally {
+      setBusyCode(null);
+    }
+  }
+
+  async function handleReportIssue(p: ParcelRecord) {
+    const desc = window.prompt(`Describe issue for parcel ${p.tracking_code}:`);
+    if (!desc?.trim()) return;
+    try {
+      await parcelsService.createException(p.tracking_code, {
+        exceptionType: "delayed",
+        description: desc.trim(),
+      });
+      toast.warning(`Exception logged for ${p.tracking_code}`);
+      qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not report issue");
+    }
+  }
+
+  const filteredParcels = (parcelsQ.data ?? []).filter((p) =>
+    !lookupCode.trim()
+      ? true
+      : p.tracking_code.toUpperCase().includes(lookupCode.trim().toUpperCase()) ||
+        p.receiver_name.toLowerCase().includes(lookupCode.trim().toLowerCase()) ||
+        p.receiver_phone.includes(lookupCode.trim()),
+  );
+
+  return (
+    <section className="space-y-4">
+      <div>
+        <h1 className="text-xl font-bold">Parcels &amp; Waybills</h1>
+        <p className="text-xs text-muted-foreground">
+          Book terminal parcels, print QR labels, confirm arrival (sends receiver Pickup OTP), and
+          verify OTP + COD at collection.
+        </p>
+      </div>
+
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setSubTab("queue");
+            setInvoice(null);
+          }}
+          className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+            subTab === "queue" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+          }`}
+        >
+          Manage Queue
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab("book")}
+          className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
+            subTab === "book" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+          }`}
+        >
+          + Book Parcel
+        </button>
+      </div>
+
+      {subTab === "book" ? (
+        invoice ? (
+          <ParcelInvoice
+            invoice={invoice}
+            onClose={() => {
+              setInvoice(null);
+              setSubTab("queue");
+            }}
+          />
+        ) : (
+          <form onSubmit={submitParcel} className="space-y-3 rounded-2xl border bg-card p-4 text-xs">
+            <label className="block font-semibold">
+              Bind to Bus Trip
+              <select
+                required
+                value={tripId}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  setTripId(nextId);
+                  const tr = availableTrips.find((x) => x.id === nextId);
+                  if (tr) {
+                    setOriginTerminal(tr.origin);
+                    setDestinationTerminal(tr.destination);
+                  }
+                }}
+                className="input mt-1"
+              >
+                <option value="">Choose scheduled bus…</option>
+                {availableTrips.map((tr) => (
+                  <option key={tr.id} value={tr.id}>
+                    {tr.origin} → {tr.destination} · {day(tr.depart_at)} {time(tr.depart_at)} (
+                    {tr.bus_name || tr.bus_type})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                required
+                value={originTerminal}
+                onChange={(e) => setOriginTerminal(e.target.value)}
+                placeholder="Origin terminal"
+                className="input"
+              />
+              <input
+                required
+                value={destinationTerminal}
+                onChange={(e) => setDestinationTerminal(e.target.value)}
+                placeholder="Destination terminal"
+                className="input"
+              />
+            </div>
+
+            <div className="space-y-2 border-t pt-2">
+              <p className="font-bold">Sender</p>
+              <input
+                required
+                value={senderName}
+                onChange={(e) => setSenderName(e.target.value)}
+                placeholder="Sender full name"
+                className="input"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  value={senderPhone}
+                  onChange={(e) => setSenderPhone(e.target.value)}
+                  placeholder="Phone (097...)"
+                  className="input"
+                />
+                <input
+                  type="email"
+                  value={senderEmail}
+                  onChange={(e) => setSenderEmail(e.target.value)}
+                  placeholder="Email (optional)"
+                  className="input"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t pt-2">
+              <p className="font-bold">Receiver (used for OTP tracking &amp; pickup)</p>
+              <input
+                required
+                value={receiverName}
+                onChange={(e) => setReceiverName(e.target.value)}
+                placeholder="Receiver full name"
+                className="input"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  value={receiverPhone}
+                  onChange={(e) => setReceiverPhone(e.target.value)}
+                  placeholder="Phone (097...)"
+                  className="input"
+                />
+                <input
+                  type="email"
+                  value={receiverEmail}
+                  onChange={(e) => setReceiverEmail(e.target.value)}
+                  placeholder="Email (optional)"
+                  className="input"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 border-t pt-2">
+              <label className="font-semibold">
+                Weight (kg)
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.1"
+                  value={weightKg}
+                  onChange={(e) => setWeightKg(e.target.value)}
+                  className="input mt-1"
+                />
+              </label>
+              <label className="font-semibold">
+                Fee (ZMW)
+                <input
+                  type="number"
+                  min="0"
+                  value={feeAmount}
+                  onChange={(e) => setFeeAmount(e.target.value)}
+                  className="input mt-1"
+                />
+              </label>
+            </div>
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Contents / description (e.g. Box of spare parts)"
+              className="input"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPaymentModel("sender_pays")}
+                className={`rounded-xl border px-2 py-2 font-bold ${
+                  paymentModel === "sender_pays" ? "border-primary bg-primary/10 text-primary" : ""
+                }`}
+              >
+                Sender Pays Now
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentModel("receiver_pays")}
+                className={`rounded-xl border px-2 py-2 font-bold ${
+                  paymentModel === "receiver_pays" ? "border-accent bg-accent/15" : ""
+                }`}
+              >
+                Receiver Pays (COD)
+              </button>
+            </div>
+
+            {paymentModel === "sender_pays" && (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod("cash")}
+                  className={`flex-1 rounded-xl border py-1.5 font-semibold ${
+                    paymentMethod === "cash" ? "border-primary bg-primary/10" : ""
+                  }`}
+                >
+                  Cash
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPaymentMethod("mobile_money")}
+                  className={`flex-1 rounded-xl border py-1.5 font-semibold ${
+                    paymentMethod === "mobile_money" ? "border-primary bg-primary/10" : ""
+                  }`}
+                >
+                  Mobile Money
+                </button>
+              </div>
+            )}
+
+            <button
+              disabled={creating}
+              className="w-full rounded-xl bg-primary py-3 text-sm font-bold text-primary-foreground disabled:opacity-50"
+            >
+              {creating ? "Generating label…" : "Register Parcel & Print QR Label"}
+            </button>
+          </form>
+        )
+      ) : (
+        <div className="space-y-3 text-xs">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={lookupCode}
+              onChange={(e) => setLookupCode(e.target.value)}
+              placeholder="Search code (TA-...), receiver name, or phone"
+              className="input w-full pl-9"
+            />
+          </div>
+
+          <div className="flex gap-1.5 overflow-x-auto pb-1">
+            {[
+              { id: "", label: "All" },
+              { id: "created", label: "To Load" },
+              { id: "in_transit", label: "En Route" },
+              { id: "arrived", label: "Arrived" },
+              { id: "ready_for_pickup", label: "Ready" },
+              { id: "exception", label: "Issues" },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                className={`shrink-0 rounded-full border px-3 py-1 font-semibold ${
+                  filter === f.id ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {parcelsQ.isLoading && (
+            <p className="rounded-xl border bg-card p-4 text-muted-foreground">Loading parcels…</p>
+          )}
+          {!parcelsQ.isLoading && filteredParcels.length === 0 && (
+            <p className="rounded-xl border bg-card p-4 text-center text-muted-foreground">
+              No parcels found in this queue.
+            </p>
+          )}
+
+          {filteredParcels.map((p) => (
+            <article key={p.id} className="space-y-2 rounded-xl border bg-card p-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <p className="font-mono text-sm font-bold text-primary">{p.tracking_code}</p>
+                  <p className="font-semibold">
+                    {p.origin_terminal} → {p.destination_terminal} · {p.weight_kg} kg
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    To: {p.receiver_name} ({p.receiver_phone})
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {p.payment_model === "sender_pays"
+                      ? `Sender Paid · ${kwacha(p.fee_amount)}`
+                      : `COD ${p.payment_status === "collected" ? "Collected" : "Due"} · ${kwacha(
+                          p.cod_amount ?? p.fee_amount,
+                        )}`}
+                  </p>
+                </div>
+                <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase">
+                  {p.status.replace(/_/g, " ")}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {(p.status === "arrived" || p.status === "in_transit" || p.status === "loaded") && (
+                  <button
+                    type="button"
+                    disabled={busyCode === p.tracking_code}
+                    onClick={() => handleConfirmArrival(p)}
+                    className="rounded-lg bg-primary px-3 py-1.5 font-bold text-primary-foreground"
+                  >
+                    Confirm Arrival (Send OTP)
+                  </button>
+                )}
+
+                {p.status === "ready_for_pickup" && (
+                  <div className="flex w-full gap-2">
+                    <input
+                      value={otpInputs[p.tracking_code] ?? ""}
+                      onChange={(e) =>
+                        setOtpInputs((prev) => ({
+                          ...prev,
+                          [p.tracking_code]: e.target.value.replace(/\D/g, "").slice(0, 6),
+                        }))
+                      }
+                      placeholder="6-digit Pickup OTP"
+                      className="input flex-1 font-mono tracking-widest"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyCode === p.tracking_code}
+                      onClick={() => handleCompletePickup(p)}
+                      className="rounded-xl bg-emerald-700 px-3 py-1.5 font-bold text-white"
+                    >
+                      {p.payment_model === "receiver_pays" ? "Collect COD & Release" : "Release"}
+                    </button>
+                  </div>
+                )}
+
+                {p.status !== "picked_up" && (
+                  <button
+                    type="button"
+                    onClick={() => handleReportIssue(p)}
+                    className="rounded-lg border border-destructive/40 px-2.5 py-1.5 font-semibold text-destructive"
+                  >
+                    Report Issue
+                  </button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
       )}
     </section>
   );

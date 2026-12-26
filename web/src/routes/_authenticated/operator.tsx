@@ -12,12 +12,14 @@ import {
   Lock,
   MessageSquare,
   Navigation,
+  Package,
   ScanLine,
   Search,
   Users,
   Wrench,
   X,
 } from "lucide-react";
+import { parcelsService } from "@shared/services/parcels.service";
 import {
   AMENITY_OPTIONS,
   BUS_TYPES,
@@ -172,7 +174,7 @@ function Register({ onDone }: { onDone: () => void }) {
   );
 }
 
-type DashTab = "today" | "bookings" | "trips" | "new" | "templates" | "team" | "ledger";
+type DashTab = "today" | "bookings" | "trips" | "new" | "templates" | "team" | "ledger" | "parcels";
 
 function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "dispatcher" }) {
   const [tab, setTab] = useState<DashTab>("today");
@@ -263,6 +265,7 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
         ["trips", "All trips & dispatch"],
         ["new", "+ New trip"],
         ["templates", "Schedules"],
+        ["parcels", "Parcels"],
         ["team", "Team"],
         ["ledger", "Reconciliation"],
       ]
@@ -272,6 +275,7 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
         ["trips", "All trips & dispatch"],
         ["new", "+ New trip"],
         ["templates", "Schedules"],
+        ["parcels", "Parcels"],
       ];
 
   const drivers = (staffQ.data ?? []).filter((s) => s.role === "driver" && s.is_active !== false);
@@ -513,6 +517,8 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
       )}
 
       {tab === "ledger" && role === "owner" && <ReconciliationPanel />}
+
+      {tab === "parcels" && <ParcelsPanel role={role} />}
 
       {tab === "trips" && (
         <DayGroupedTripsView
@@ -760,7 +766,16 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
                   {b.passenger_name} ·{" "}
                   <a href={`tel:${b.phone}`} className="underline">
                     {b.phone}
-                  </a>
+                  </a>{" "}
+                  <span
+                    className={`ml-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      b.booking_channel === "dispatcher_booth"
+                        ? "bg-primary/10 text-primary"
+                        : "bg-secondary text-muted-foreground"
+                    }`}
+                  >
+                    {b.booking_channel === "dispatcher_booth" ? "Dispatcher Booth" : "Online"}
+                  </span>
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {b.trips.origin} → {b.trips.destination} · {day(b.trips.depart_at)}{" "}
@@ -2523,11 +2538,23 @@ function ReconciliationPanel() {
       </div>
 
       {s && (
-        <div className="grid gap-3 sm:grid-cols-4">
-          <Stat k="Mobile Money confirmed" v={kwacha(s.mobileMoneyConfirmed)} />
-          <Stat k="Cash at boarding" v={kwacha(s.cashCollected)} />
-          <Stat k={`Platform fee (${s.platformFeePct}%)`} v={kwacha(s.platformCommission)} />
-          <Stat k="Net Mobile Money payout" v={kwacha(s.netOperatorPayout)} />
+        <div className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-4">
+            <Stat k="Mobile Money confirmed" v={kwacha(s.mobileMoneyConfirmed)} />
+            <Stat k="Cash at boarding" v={kwacha(s.cashCollected)} />
+            <Stat k={`Platform fee (${s.platformFeePct}%)`} v={kwacha(s.platformCommission)} />
+            <Stat k="Net Mobile Money payout" v={kwacha(s.netOperatorPayout)} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Stat
+              k={`Online bookings (${s.onlineCount ?? 0})`}
+              v={kwacha(s.onlineTotal ?? 0)}
+            />
+            <Stat
+              k={`Dispatcher booth sales (${s.dispatcherCount ?? 0})`}
+              v={kwacha(s.dispatcherTotal ?? 0)}
+            />
+          </div>
         </div>
       )}
 
@@ -2537,6 +2564,7 @@ function ReconciliationPanel() {
             <tr>
               <th className="p-3">Ref</th>
               <th className="p-3">Passenger</th>
+              <th className="p-3">Channel</th>
               <th className="p-3">Route</th>
               <th className="p-3">Method</th>
               <th className="p-3">Status</th>
@@ -2549,11 +2577,175 @@ function ReconciliationPanel() {
                 <td className="p-3 font-semibold">{e.ticket_code}</td>
                 <td className="p-3">{e.passenger_name}</td>
                 <td className="p-3">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      e.booking_channel === "dispatcher_booth"
+                        ? "bg-primary/10 text-primary"
+                        : "bg-secondary text-muted-foreground"
+                    }`}
+                  >
+                    {e.booking_channel === "dispatcher_booth"
+                      ? `Booth${e.booked_by_name ? ` (${e.booked_by_name})` : ""}`
+                      : "Online"}
+                  </span>
+                </td>
+                <td className="p-3">
                   {e.origin} → {e.destination}
                 </td>
                 <td className="p-3">{paymentLabel(e.payment_method)}</td>
                 <td className="p-3">{e.payment_status} / {e.status}</td>
                 <td className="p-3 font-semibold">{kwacha(e.total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function ParcelsPanel({ role }: { role: "owner" | "dispatcher" }) {
+  const qc = useQueryClient();
+  const [statusFilter, setStatusFilter] = useState("");
+
+  const financeQ = useQuery({
+    queryKey: ["op-parcel-finance"],
+    queryFn: () => parcelsService.getFinance(),
+  });
+  const listQ = useQuery({
+    queryKey: ["op-parcels", statusFilter],
+    queryFn: () => parcelsService.listStaff(statusFilter ? { status: statusFilter } : undefined),
+  });
+
+  const fin = financeQ.data;
+  const parcels = listQ.data ?? [];
+
+  async function resolveLatestException(trackingCode: string) {
+    try {
+      const detail = await parcelsService.getStaffByCode(trackingCode);
+      const open = detail.exceptions.find((e) => e.status !== "resolved");
+      if (!open) {
+        toast.info("No open exceptions found for this parcel.");
+        return;
+      }
+      const note = window.prompt(`Resolution notes for ${trackingCode}:`);
+      if (!note?.trim()) return;
+      await parcelsService.resolveException(open.id, {
+        status: "resolved",
+        resolutionNotes: note.trim(),
+      });
+      toast.success(`Exception resolved for ${trackingCode}`);
+      qc.invalidateQueries({ queryKey: ["op-parcels"] });
+      qc.invalidateQueries({ queryKey: ["op-parcel-finance"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not resolve exception");
+    }
+  }
+
+  return (
+    <div className="mt-6 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-bold">
+            <Package className="size-5 text-primary" /> Parcel Delivery &amp; COD Ledger
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            Track parcels bound to your buses, monitor cash-on-delivery collections, and resolve
+            exceptions ({role === "owner" ? "Owner view" : "Dispatcher view"}).
+          </p>
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="rounded-xl border bg-card px-3 py-2 text-xs"
+        >
+          <option value="">All statuses</option>
+          <option value="created">Created (awaiting load)</option>
+          <option value="loaded">Loaded on bus</option>
+          <option value="in_transit">In transit</option>
+          <option value="arrived">Arrived</option>
+          <option value="ready_for_pickup">Ready for pickup</option>
+          <option value="picked_up">Picked up</option>
+          <option value="exception">Open exceptions</option>
+        </select>
+      </div>
+
+      {fin && (
+        <div className="grid gap-3 sm:grid-cols-4">
+          <Stat k={`Parcel revenue (${fin.totalParcels})`} v={kwacha(fin.totalRevenue)} />
+          <Stat k="COD collected" v={kwacha(fin.codCollected)} />
+          <Stat k="COD pending" v={kwacha(fin.codPending)} />
+          <Stat k="Open exceptions" v={String(fin.openExceptions)} />
+        </div>
+      )}
+
+      <div className="overflow-x-auto rounded-xl border bg-card">
+        <table className="w-full text-left text-xs">
+          <thead className="border-b bg-secondary uppercase text-muted-foreground">
+            <tr>
+              <th className="p-3">Tracking Code</th>
+              <th className="p-3">Route</th>
+              <th className="p-3">Receiver</th>
+              <th className="p-3">Payment</th>
+              <th className="p-3">Status</th>
+              <th className="p-3">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {listQ.isLoading && (
+              <tr>
+                <td colSpan={6} className="p-4 text-muted-foreground">
+                  Loading parcels…
+                </td>
+              </tr>
+            )}
+            {!listQ.isLoading && parcels.length === 0 && (
+              <tr>
+                <td colSpan={6} className="p-4 text-center text-muted-foreground">
+                  No parcels recorded yet. Dispatchers can book parcels from the Crew App Parcels
+                  tab.
+                </td>
+              </tr>
+            )}
+            {parcels.map((p) => (
+              <tr key={p.id} className="border-t">
+                <td className="p-3 font-mono font-bold text-primary">{p.tracking_code}</td>
+                <td className="p-3">
+                  {p.origin_terminal} → {p.destination_terminal}
+                  <br />
+                  <span className="text-[11px] text-muted-foreground">
+                    {p.bus_name || p.bus_type || "Unbound"} · {p.weight_kg} kg
+                  </span>
+                </td>
+                <td className="p-3">
+                  {p.receiver_name}
+                  <br />
+                  <span className="text-[11px] text-muted-foreground">{p.receiver_phone}</span>
+                </td>
+                <td className="p-3">
+                  {p.payment_model === "sender_pays" ? "Sender paid" : "COD"} ·{" "}
+                  <strong>{kwacha(p.cod_amount ?? p.fee_amount)}</strong>
+                  <br />
+                  <span className="text-[10px] uppercase text-muted-foreground">
+                    {p.payment_status}
+                  </span>
+                </td>
+                <td className="p-3">
+                  <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase">
+                    {p.status.replace(/_/g, " ")}
+                  </span>
+                </td>
+                <td className="p-3">
+                  {p.status === "exception" && (
+                    <button
+                      type="button"
+                      onClick={() => resolveLatestException(p.tracking_code)}
+                      className="rounded-lg bg-primary px-2.5 py-1 text-[11px] font-semibold text-primary-foreground"
+                    >
+                      Resolve
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -3734,7 +3926,7 @@ function NewTrip({
 //   );
 // }
 
-// type DashTab = "today" | "bookings" | "trips" | "new" | "templates" | "team" | "ledger";
+// type DashTab = "today" | "bookings" | "trips" | "new" | "templates" | "team" | "ledger" | "parcels";
 
 // function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "dispatcher" }) {
 //   const [tab, setTab] = useState<DashTab>("today");
@@ -3888,6 +4080,8 @@ function NewTrip({
 //       )}
 
 //       {tab === "ledger" && role === "owner" && <ReconciliationPanel />}
+
+//       {tab === "parcels" && <ParcelsPanel role={role} />}
 
 //       {tab === "trips" && (
 //         <DayGroupedTripsView

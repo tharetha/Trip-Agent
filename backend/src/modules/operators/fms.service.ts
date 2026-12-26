@@ -2,6 +2,7 @@ import { inflateRawSync } from "node:zlib";
 import { withDbContext } from "../../db/client.js";
 import { BadRequestError, ForbiddenError, NotFoundError } from "../../middleware/error-handler.js";
 import { invalidateTripCaches } from "../trips/trips.service.js";
+import { cascadeTripStatusToParcels } from "../parcels/parcels.service.js";
 
 export type FleetVehicleStatus =
     | "AVAILABLE"
@@ -813,6 +814,11 @@ export async function executeCrewFmsTransition(
     });
 
     await invalidateTripCaches(input.tripId);
+    if (input.targetState === "EN_ROUTE" || input.targetState === "ARRIVED") {
+        cascadeTripStatusToParcels(input.tripId, input.targetState).catch((err) => {
+            console.warn("[parcels] cascade from FMS transition failed:", err);
+        });
+    }
     return res;
 }
 

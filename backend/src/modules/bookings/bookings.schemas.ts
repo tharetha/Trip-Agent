@@ -4,6 +4,10 @@ const passengerItemSchema = z.object({
   seatNo: z.number().int().positive(),
   name: z.string().trim().min(1, "Passenger name is required").max(120),
   phone: z.string().trim().max(30).optional().default(""),
+  gender: z.enum(["male", "female", "other", "prefer_not_to_say"]).optional(),
+  ageRange: z.enum(["child_teen", "adult", "senior"]).optional(),
+  hasInfant: z.boolean().optional().default(false),
+  healthNotes: z.string().trim().max(300).optional().default(""),
 });
 
 export const singleBookingLegSchema = z.object({

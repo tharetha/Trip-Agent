@@ -8,6 +8,10 @@ export interface PassengerDetailInput {
   seatNo: number;
   name: string;
   phone?: string;
+  gender?: "male" | "female" | "other" | "prefer_not_to_say";
+  ageRange?: "child_teen" | "adult" | "senior";
+  hasInfant?: boolean;
+  healthNotes?: string;
 }
 
 export interface CreateBookingInput {

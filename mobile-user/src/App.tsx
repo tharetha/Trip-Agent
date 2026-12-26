@@ -7,6 +7,7 @@ import {
   Compass,
   LogOut,
   MapPin,
+  Package,
   Repeat,
   Search,
   ShieldCheck,
@@ -20,6 +21,12 @@ import { toast } from "sonner";
 import heroFalls from "@/assets/hero-falls.jpg";
 import { AuthPanel } from "@shared/components/AuthPanel";
 import { DigitalTicket } from "@shared/components/DigitalTicket";
+import { ParcelTimeline } from "@shared/components/ParcelTimeline";
+import {
+  PassengerBioFields,
+  defaultPassengerBio,
+  type PassengerBioValue,
+} from "@shared/components/PassengerBioFields";
 import { ProfilePanel } from "@shared/components/ProfilePanel";
 import { SeatMap } from "@shared/components/SeatMap";
 import { TripTracking } from "@shared/components/TripTracking";
@@ -40,6 +47,7 @@ import { tripGroup, type TripGroup } from "@shared/lib/customer-trips";
 import { toggleSeat } from "@shared/lib/seat-selection";
 import { authService } from "@shared/services/auth.service";
 import { bookingsService } from "@shared/services/bookings.service";
+import { parcelsService } from "@shared/services/parcels.service";
 import { tripsService, type SearchTrip } from "@shared/services/trips.service";
 
 type UserTab = "explore" | "trips" | "track" | "account";
@@ -241,7 +249,8 @@ function ExploreTab({
   const [returnSeats, setReturnSeats] = useState<number[]>([]);
   const [pickupSeq, setPickupSeq] = useState<number | undefined>(undefined);
   const [dropoffSeq, setDropoffSeq] = useState<number | undefined>(undefined);
-  const [passengerMap, setPassengerMap] = useState<Record<number, { name: string }>>({});
+  const [selectedSegmentPrice, setSelectedSegmentPrice] = useState<number | null>(null);
+  const [seatBios, setSeatBios] = useState<Record<number, PassengerBioValue>>({});
   const [method, setMethod] = useState("airtel");
   const [busy, setBusy] = useState(false);
 
@@ -287,7 +296,17 @@ function ExploreTab({
     queryKey: ["user-trip-quote", selectedTripId, pickupSeq ?? 0, dropoffSeq ?? 0],
     enabled: Boolean(selectedTripId && detailQ.data?.trip),
     refetchInterval: 15_000,
-    queryFn: () => tripsService.getQuote(selectedTripId!, pickupSeq, dropoffSeq),
+    queryFn: () => {
+      const stops = [...(detailQ.data?.stops ?? [])].sort(
+        (a, b) => (a.stop_sequence ?? 999) - (b.stop_sequence ?? 999),
+      );
+      const isEn = detailQ.data?.trip?.service_mode === "enroute_segmented" && stops.length >= 2;
+      const minS = stops[0]?.stop_sequence ?? 1;
+      const maxS = stops[stops.length - 1]?.stop_sequence ?? 2;
+      const pS = isEn ? (pickupSeq ?? minS) : minS;
+      const dS = isEn ? Math.max(pS + 1, dropoffSeq ?? maxS) : maxS;
+      return tripsService.getQuote(selectedTripId!, pS, dS);
+    },
   });
 
   const returnDetailQ = useQuery({
@@ -333,7 +352,9 @@ function ExploreTab({
     const activeSeatsLeft = quoteQ.data?.seatsLeft ?? detailQ.data.left;
     const isIntermediateBlocked =
       isEnroute && activePickupSeq > minSeq && activeSeatsLeft <= 0 && !quoteQ.isLoading;
-    const effectiveBasePrice = quoteQ.data?.basePriceZmw ?? Number(t.price);
+    const effectiveBasePrice =
+      quoteQ.data?.basePriceZmw ??
+      (isEnroute && selectedSegmentPrice !== null ? selectedSegmentPrice : Number(t.price));
     const effectiveSeatConfig = quoteQ.data
       ? {
           leftCols: t.seat_config?.leftCols ?? 2,
@@ -365,8 +386,10 @@ function ExploreTab({
             onSelectTrip(null, null);
             setSeats([]);
             setReturnSeats([]);
+            setSeatBios({});
             setPickupSeq(undefined);
             setDropoffSeq(undefined);
+            setSelectedSegmentPrice(null);
           }}
           className="text-xs font-semibold text-primary underline"
         >
@@ -497,11 +520,18 @@ function ExploreTab({
                   passengerName: leadName,
                   phone: leadPhone,
                   seats,
-                  passengers: seats.map((seatNo) => ({
-                    seatNo,
-                    name: passengerMap[seatNo]?.name.trim() || leadName,
-                    phone: leadPhone,
-                  })),
+                  passengers: seats.map((seatNo, idx) => {
+                    const bio = seatBios[seatNo] ?? defaultPassengerBio();
+                    return {
+                      seatNo,
+                      name: idx === 0 ? leadName : (bio.name.trim() || leadName),
+                      phone: leadPhone,
+                      gender: bio.gender,
+                      ageRange: bio.ageRange,
+                      hasInfant: bio.hasInfant,
+                      healthNotes: bio.healthNotes.trim() || undefined,
+                    };
+                  }),
                   pickupStopId:
                     orderedStops.find((s) => s.stop_sequence === activePickupSeq)?.id ??
                     (String(f.get("pickup") || "") || null),
@@ -553,25 +583,28 @@ function ExploreTab({
             Seats: {seats.map((n) => formatSeatCode(n, t.seat_config)).join(", ") || "None"} ·{" "}
             {kwacha(total)}
           </p>
+          {isEnroute && (
+            <p className="text-[11px] font-medium text-primary">
+              Segment fare: {quoteQ.data?.pickupStopName ?? "Origin"} →{" "}
+              {quoteQ.data?.dropoffStopName ?? "Destination"} ({kwacha(effectiveBasePrice)}/seat)
+              {quoteQ.isError && " · Using search fare (live quote unavailable)"}
+            </p>
+          )}
           <input name="name" required placeholder="Lead passenger full name" className="input" />
           <input name="phone" required minLength={9} type="tel" placeholder="Phone (097...)" className="input" />
 
-          {seats.length > 1 && (
-            <div className="space-y-1.5 rounded-xl border bg-background p-2.5">
-              <p className="text-[11px] font-bold uppercase text-muted-foreground">
-                Co-passenger names (optional)
-              </p>
-              {seats.map((sNo) => {
+          {seats.length > 0 && (
+            <div className="space-y-2">
+              {seats.map((sNo, idx) => {
                 const code = formatSeatCode(sNo, t.seat_config);
                 return (
-                  <input
+                  <PassengerBioFields
                     key={sNo}
-                    value={passengerMap[sNo]?.name ?? ""}
-                    onChange={(e) =>
-                      setPassengerMap((prev) => ({ ...prev, [sNo]: { name: e.target.value } }))
-                    }
-                    placeholder={`Passenger for seat ${code}`}
-                    className="w-full rounded-lg border bg-card px-2.5 py-1.5 text-xs"
+                    seatCode={code}
+                    isLead={idx === 0}
+                    compact
+                    value={seatBios[sNo] ?? defaultPassengerBio()}
+                    onChange={(next) => setSeatBios((prev) => ({ ...prev, [sNo]: next }))}
                   />
                 );
               })}
@@ -613,7 +646,13 @@ function ExploreTab({
               </button>
             ))}
           </div>
-          {method !== "cash" && (
+          {method === "cash" ? (
+            <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+              Cash at boarding seats are reserved for <strong>24 hours</strong>. Pay at the
+              operator&apos;s dispatcher booth within 24 hours to generate your QR pass before the
+              seat is automatically reclaimed.
+            </p>
+          ) : (
             <>
               <p className="text-[11px] text-muted-foreground">
                 Send {kwacha(total)} to {t.operators?.phone}. Seats are held for 15 min pending
@@ -916,7 +955,9 @@ function ExploreTab({
                 onClick={() => {
                   setPickupSeq(t.matched_pickup_seq);
                   setDropoffSeq(t.matched_dropoff_seq);
+                  setSelectedSegmentPrice(t.segment_price ?? t.price);
                   setSeats([]);
+                  setSeatBios({});
                   onSelectTrip(t.id, pairedReturnId || null);
                 }}
                 className="mt-3 w-full rounded-xl bg-primary py-2.5 text-xs font-bold text-primary-foreground disabled:opacity-50"
@@ -1220,37 +1261,192 @@ function TrackTicketTab({
   onNeedAuth: () => void;
 }) {
   const { user } = useSession();
+  const [mode, setMode] = useState<"ticket" | "parcels">("ticket");
   const [code, setCode] = useState("");
+  const [selectedParcelCode, setSelectedParcelCode] = useState<string | null>(null);
+
+  const myParcelsQ = useQuery({
+    queryKey: ["my-parcels", user?.id],
+    enabled: Boolean(user && mode === "parcels"),
+    refetchInterval: 30_000,
+    queryFn: () => parcelsService.getMine(),
+  });
+
+  const activeParcel = (myParcelsQ.data ?? []).find(
+    (d) => d.parcel.tracking_code === selectedParcelCode,
+  );
 
   return (
     <section className="space-y-4">
-      <h1 className="text-2xl font-semibold">Track your bus</h1>
-      <p className="text-sm text-muted-foreground">
-        Enter your ticket code to view live GPS location, ETA, and digital boarding QR.
-      </p>
-      <form
-        className="flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!user) {
-            toast.info("Sign in with the booking account to view private tickets.");
-            onNeedAuth();
-            return;
-          }
-          onOpenTicket(code.trim().toUpperCase());
-        }}
-      >
-        <input
-          required
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          placeholder="e.g. 4F9A2C1B"
-          className="input uppercase"
-        />
-        <button className="rounded-xl bg-accent px-5 font-bold text-accent-foreground">
-          Track
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => setMode("ticket")}
+          className={`flex-1 rounded-xl border py-2 text-xs font-bold ${
+            mode === "ticket" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+          }`}
+        >
+          Bus Ticket
         </button>
-      </form>
+        <button
+          type="button"
+          onClick={() => setMode("parcels")}
+          className={`flex-1 rounded-xl border py-2 text-xs font-bold ${
+            mode === "parcels" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
+          }`}
+        >
+          <Package className="mr-1 inline size-3.5" /> Parcels
+        </button>
+      </div>
+
+      {mode === "ticket" ? (
+        <>
+          <h1 className="text-2xl font-semibold">Track your bus</h1>
+          <p className="text-sm text-muted-foreground">
+            Enter your ticket code to view live GPS location, ETA, and digital boarding QR.
+          </p>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!user) {
+                toast.info("Sign in with the booking account to view private tickets.");
+                onNeedAuth();
+                return;
+              }
+              onOpenTicket(code.trim().toUpperCase());
+            }}
+          >
+            <input
+              required
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="e.g. 4F9A2C1B"
+              className="input uppercase"
+            />
+            <button className="rounded-xl bg-accent px-5 font-bold text-accent-foreground">
+              Track
+            </button>
+          </form>
+        </>
+      ) : !user ? (
+        <div className="space-y-3 rounded-2xl border bg-card p-5 text-center text-xs">
+          <Package className="mx-auto size-8 text-primary" />
+          <p className="font-semibold">Sign in to view your parcels automatically</p>
+          <p className="text-muted-foreground">
+            Parcels sent to or from your phone number or email appear here with live bus GPS &amp;
+            timeline updates.
+          </p>
+          <button
+            type="button"
+            onClick={onNeedAuth}
+            className="w-full rounded-xl bg-primary py-2.5 font-bold text-primary-foreground"
+          >
+            Sign in
+          </button>
+        </div>
+      ) : activeParcel ? (
+        <div className="space-y-4">
+          <button
+            type="button"
+            onClick={() => setSelectedParcelCode(null)}
+            className="text-xs font-semibold text-primary underline"
+          >
+            ← Back to my parcels
+          </button>
+          <div className="rounded-2xl border bg-card p-4 space-y-2">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="font-mono text-lg font-bold text-primary">
+                  {activeParcel.parcel.tracking_code}
+                </p>
+                <p className="text-xs font-semibold">
+                  {activeParcel.parcel.origin_terminal} → {activeParcel.parcel.destination_terminal}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  {activeParcel.parcel.operator_name} · {activeParcel.parcel.bus_name || activeParcel.parcel.bus_type} ·{" "}
+                  {activeParcel.parcel.weight_kg} kg
+                </p>
+              </div>
+              <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold uppercase text-emerald-800">
+                {activeParcel.parcel.status.replace(/_/g, " ")}
+              </span>
+            </div>
+            {activeParcel.parcel.payment_model === "receiver_pays" &&
+              activeParcel.parcel.payment_status === "unpaid" && (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  Cash on delivery due at pickup:{" "}
+                  <strong>{kwacha(activeParcel.parcel.cod_amount ?? activeParcel.parcel.fee_amount)}</strong>
+                </p>
+              )}
+          </div>
+
+          {activeParcel.parcel.trip_id && (
+            <div className="rounded-2xl border bg-card p-4">
+              <p className="mb-2 text-xs font-bold uppercase text-muted-foreground">
+                Live Bus GPS Location
+              </p>
+              <TripTracking
+                tracking={{
+                  gps_latitude: activeParcel.parcel.gps_latitude ?? null,
+                  gps_longitude: activeParcel.parcel.gps_longitude ?? null,
+                  gps_updated_at: activeParcel.parcel.gps_updated_at ?? null,
+                  telemetry_heading: activeParcel.parcel.telemetry_heading ?? null,
+                  telemetry_speed_kmh: activeParcel.parcel.telemetry_speed_kmh ?? null,
+                  telemetry_altitude_m: activeParcel.parcel.telemetry_altitude_m ?? null,
+                  active_started_at: activeParcel.parcel.active_started_at ?? null,
+                  live_status: activeParcel.parcel.trip_live_status ?? "on_time",
+                  eta_at: activeParcel.parcel.eta_at ?? new Date().toISOString(),
+                  delay_minutes: activeParcel.parcel.delay_minutes ?? 0,
+                  status: "scheduled",
+                }}
+              />
+            </div>
+          )}
+
+          <div className="rounded-2xl border bg-card p-4">
+            <p className="mb-3 text-xs font-bold uppercase text-muted-foreground">
+              Delivery Progress
+            </p>
+            <ParcelTimeline status={activeParcel.parcel.status} events={activeParcel.timeline} />
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2.5 text-xs">
+          <h1 className="text-xl font-semibold">My Parcels</h1>
+          {myParcelsQ.isLoading && (
+            <p className="rounded-xl border bg-card p-4 text-muted-foreground">Loading parcels…</p>
+          )}
+          {!myParcelsQ.isLoading && (myParcelsQ.data ?? []).length === 0 && (
+            <p className="rounded-xl border bg-card p-5 text-center text-muted-foreground">
+              No parcels linked to your phone number or email yet.
+            </p>
+          )}
+          {(myParcelsQ.data ?? []).map((item) => (
+            <button
+              key={item.parcel.id}
+              type="button"
+              onClick={() => setSelectedParcelCode(item.parcel.tracking_code)}
+              className="w-full rounded-xl border bg-card p-3.5 text-left transition hover:border-primary"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono text-sm font-bold text-primary">
+                  {item.parcel.tracking_code}
+                </p>
+                <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase">
+                  {item.parcel.status.replace(/_/g, " ")}
+                </span>
+              </div>
+              <p className="mt-1 font-semibold">
+                {item.parcel.origin_terminal} → {item.parcel.destination_terminal}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                {item.parcel.operator_name} · {item.parcel.weight_kg} kg
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

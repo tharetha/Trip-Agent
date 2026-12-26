@@ -6,10 +6,17 @@ import {
   saveOfflineTicket,
 } from "../lib/offline-store";
 
+export type PassengerGender = "male" | "female" | "other" | "prefer_not_to_say";
+export type PassengerAgeRange = "child_teen" | "adult" | "senior";
+
 export interface PassengerDetailInput {
   seatNo: number;
   name: string;
   phone?: string;
+  gender?: PassengerGender;
+  ageRange?: PassengerAgeRange;
+  hasInfant?: boolean;
+  healthNotes?: string;
 }
 
 export interface BookingLegInput {

@@ -370,6 +370,10 @@ export const boothBookingSchema = z.object({
         seatNo: z.number().int().min(1).max(100),
         name: z.string().trim().min(1).max(160),
         phone: z.string().trim().max(40).optional(),
+        gender: z.enum(["male", "female", "other", "prefer_not_to_say"]).optional(),
+        ageRange: z.enum(["child_teen", "adult", "senior"]).optional(),
+        hasInfant: z.boolean().optional().default(false),
+        healthNotes: z.string().trim().max(300).optional().default(""),
       }),
     )
     .max(10)

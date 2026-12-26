@@ -11,6 +11,7 @@ import { healthRoutes } from "./modules/health/health.routes.js";
 import { inquiriesRoutes } from "./modules/inquiries/inquiries.routes.js";
 import { mobileRoutes } from "./modules/mobile/mobile.routes.js";
 import { operatorsRoutes } from "./modules/operators/operators.routes.js";
+import { parcelsRoutes } from "./modules/parcels/parcels.routes.js";
 import { tripsRoutes } from "./modules/trips/trips.routes.js";
 import { verificationRoutes } from "./modules/verification/verification.routes.js";
 
@@ -44,6 +45,7 @@ export function createApp() {
   api.route("/bookings", bookingsRoutes);
   api.route("/tickets", ticketsRoutes);
   api.route("/operator", operatorsRoutes);
+  api.route("/parcels", parcelsRoutes);
   api.route("/mobile", mobileRoutes);
   api.route("/verify", verificationRoutes);
   api.route("/admin", adminRoutes);

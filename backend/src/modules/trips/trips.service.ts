@@ -332,7 +332,24 @@ export async function getSegmentQuote(
       throw new BadRequestError("Selected stop does not allow passenger drop-off");
     }
 
-    const seatCfgJson = JSON.stringify(trip.seat_config ?? { leftCols: 2, rightCols: 2, tiers: [] });
+    let parsedCfg: SeatMapConfig = { leftCols: 2, rightCols: 2, tiers: [] };
+    let curCfg: unknown = trip.seat_config;
+    for (let i = 0; i < 3 && typeof curCfg === "string"; i++) {
+      try {
+        curCfg = JSON.parse(curCfg);
+      } catch {
+        curCfg = null;
+      }
+    }
+    if (curCfg && typeof curCfg === "object" && !Array.isArray(curCfg)) {
+      const c = curCfg as Partial<SeatMapConfig>;
+      parsedCfg = {
+        leftCols: Math.max(1, c.leftCols ?? 2),
+        rightCols: Math.max(1, c.rightCols ?? 2),
+        tiers: Array.isArray(c.tiers) ? c.tiers : [],
+      };
+    }
+    const seatCfgJson = JSON.stringify(parsedCfg);
 
     const [baseRows, leftRows, takenRows] = await Promise.all([
       tx<{ ngwee: string }[]>`
@@ -356,10 +373,8 @@ export async function getSegmentQuote(
     const baseAmountNgwee = Number(baseRows[0]?.ngwee ?? Math.round(Number(trip.price) * 100));
     const tierPrices: Record<string, { priceZmw: number; amountNgwee: number }> = {};
 
-    const tiers = trip.seat_config?.tiers ?? [];
-    const colsPerRow =
-      Math.max(1, trip.seat_config?.leftCols ?? 2) +
-      Math.max(1, trip.seat_config?.rightCols ?? 2);
+    const tiers = parsedCfg.tiers ?? [];
+    const colsPerRow = parsedCfg.leftCols + parsedCfg.rightCols;
 
     for (const tier of tiers) {
       const firstRow = tier.rows?.[0];

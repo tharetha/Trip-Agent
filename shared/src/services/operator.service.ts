@@ -105,6 +105,8 @@ export interface OperatorBooking {
   payment_status: string;
   hold_expires_at: string | null;
   status: string;
+  booking_channel?: "online" | "dispatcher_booth";
+  booked_by_user_id?: string | null;
   created_at: string;
   trips: {
     origin: string;
@@ -313,6 +315,10 @@ export interface ReconciliationLedger {
     grossPaid: number;
     cashCollected: number;
     mobileMoneyConfirmed: number;
+    onlineTotal?: number;
+    onlineCount?: number;
+    dispatcherTotal?: number;
+    dispatcherCount?: number;
     pendingAmount: number;
     refundedAmount: number;
     platformCommission: number;
@@ -334,7 +340,43 @@ export interface ReconciliationLedger {
     payment_confirmation_source: string | null;
     payment_confirmed_at: string | null;
     status: string;
+    booking_channel?: "online" | "dispatcher_booth";
+    booked_by_name?: string | null;
   }[];
+}
+
+export interface BoothHistoryEntry {
+  id: string;
+  ticket_code: string;
+  trip_id: string;
+  passenger_name: string;
+  phone: string;
+  seats: number;
+  seat_codes: string[];
+  total: number;
+  payment_method: string;
+  payment_status: string;
+  status: string;
+  hold_expires_at: string | null;
+  created_at: string;
+  origin: string;
+  destination: string;
+  depart_at: string;
+  eta_at: string;
+  bus_name: string | null;
+  live_status: string;
+  is_past: boolean;
+}
+
+export interface BoothHistoryPayload {
+  entries: BoothHistoryEntry[];
+  todaySummary: {
+    count: number;
+    cashCollected: number;
+    digitalCollected: number;
+    pendingCash: number;
+    totalSales: number;
+  };
 }
 
 export interface OperatorAlertMessage {
@@ -934,7 +976,15 @@ export const operatorService = {
     passengerName: string;
     phone: string;
     seats: number[];
-    passengers?: { seatNo: number; name: string; phone?: string }[];
+    passengers?: {
+      seatNo: number;
+      name: string;
+      phone?: string;
+      gender?: "male" | "female" | "other" | "prefer_not_to_say";
+      ageRange?: "child_teen" | "adult" | "senior";
+      hasInfant?: boolean;
+      healthNotes?: string;
+    }[];
     pickupStopId?: string | null;
     dropoffStopId?: string | null;
     pickupStopSequence?: number;
@@ -954,6 +1004,18 @@ export const operatorService = {
       method: "POST",
       body: JSON.stringify(input),
     });
+  },
+
+  getBoothHistory(date?: string): Promise<BoothHistoryPayload> {
+    const qs = date ? `?date=${encodeURIComponent(date)}` : "";
+    return apiFetch<BoothHistoryPayload>(`/operator/bookings/booth-history${qs}`);
+  },
+
+  async getBookingReceipt(bookingId: string): Promise<BoothTicketReceipt> {
+    const data = await apiFetch<{ receipt: BoothTicketReceipt }>(
+      `/operator/bookings/${encodeURIComponent(bookingId)}/receipt`,
+    );
+    return data.receipt;
   },
 
   async getWeeklyFleetReport(startDate: string): Promise<{

@@ -3,6 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { SeatMap } from "@shared/components/SeatMap";
+import {
+  PassengerBioFields,
+  defaultPassengerBio,
+  type PassengerBioValue,
+} from "@shared/components/PassengerBioFields";
 import { formatSeatCode, seatTierForSeatNo } from "@shared/lib/bus";
 import { Button } from "@/components/ui/button";
 import { useSession } from "@/hooks/use-session";
@@ -93,9 +98,7 @@ function Trip() {
   const { user, ready } = useSession();
   const [method, setMethod] = useState("airtel");
   const [busy, setBusy] = useState(false);
-  const [passengerMap, setPassengerMap] = useState<Record<number, { name: string; phone: string }>>(
-    {},
-  );
+  const [passengerMap, setPassengerMap] = useState<Record<number, PassengerBioValue>>({});
 
   const q = useQuery({
     queryKey: ["trip", id, pickupSeq ?? 0, dropoffSeq ?? 0],
@@ -199,11 +202,18 @@ function Trip() {
     const leadName = String(f.get("name")).trim();
     const leadPhone = String(f.get("phone")).trim();
 
-    const outboundPassengers = selected.map((seatNo) => ({
-      seatNo,
-      name: passengerMap[seatNo]?.name.trim() || leadName,
-      phone: passengerMap[seatNo]?.phone.trim() || leadPhone,
-    }));
+    const outboundPassengers = selected.map((seatNo, idx) => {
+      const bio = passengerMap[seatNo] ?? defaultPassengerBio();
+      return {
+        seatNo,
+        name: idx === 0 ? leadName : (bio.name.trim() || leadName),
+        phone: leadPhone,
+        gender: bio.gender,
+        ageRange: bio.ageRange,
+        hasInfant: bio.hasInfant,
+        healthNotes: bio.healthNotes.trim() || undefined,
+      };
+    });
 
     setBusy(true);
     try {
@@ -448,37 +458,24 @@ function Trip() {
             : "None"}
         </p>
 
-        {selected.length > 1 && (
-          <div className="space-y-2 rounded-xl border bg-background p-3">
-            <p className="text-xs font-bold uppercase text-muted-foreground">
-              Passenger names for each seat (required for 2+ seats)
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              The booking stays under your account, and the QR ticket page will list all{" "}
-              {selected.length} tickets with each passenger&apos;s name.
-            </p>
+        {selected.length > 0 && (
+          <div className="space-y-2">
             {selected.map((sNo, idx) => {
               const code = formatSeatCode(sNo, t.seat_config);
               return (
-                <div key={sNo} className="grid grid-cols-[44px_1fr] items-center gap-2">
-                  <span className="text-xs font-bold">{code}</span>
-                  <input
-                    required={idx > 0}
-                    value={passengerMap[sNo]?.name ?? ""}
-                    onChange={(e) =>
-                      setPassengerMap((prev) => ({
-                        ...prev,
-                        [sNo]: { name: e.target.value, phone: prev[sNo]?.phone ?? "" },
-                      }))
-                    }
-                    placeholder={
-                      idx === 0
-                        ? `Lead passenger for ${code} (defaults to name above)`
-                        : `Full name for ${code} (required)`
-                    }
-                    className="rounded-lg border bg-card px-2.5 py-1.5 text-xs"
-                  />
-                </div>
+                <PassengerBioFields
+                  key={sNo}
+                  seatCode={code}
+                  isLead={idx === 0}
+                  compact
+                  value={passengerMap[sNo] ?? defaultPassengerBio()}
+                  onChange={(next) =>
+                    setPassengerMap((prev) => ({
+                      ...prev,
+                      [sNo]: next,
+                    }))
+                  }
+                />
               );
             })}
           </div>
@@ -523,7 +520,13 @@ function Trip() {
                 </Button>
               ))}
             </div>
-            {method !== "cash" && (
+            {method === "cash" ? (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                Cash at boarding seats are held for <strong>24 hours</strong>. Pay at the
+                operator&apos;s dispatcher booth within 24 hours to generate your QR ticket before
+                the seat is automatically reclaimed.
+              </p>
+            ) : (
               <>
                 <p className="text-xs text-muted-foreground">
                   Send {kwacha(grandTotal)} to the operator on {t.operators?.phone}, then enter the

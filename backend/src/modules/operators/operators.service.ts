@@ -11,6 +11,7 @@ import { sendStaffWelcomeEmail } from "../../services/brevo.service.js";
 import { normalizePhone } from "../auth/auth.schemas.js";
 import { hashPassword } from "../auth/auth.service.js";
 import { invalidateTripCaches, type SeatMapConfig, type ServiceMode } from "../trips/trips.service.js";
+import { cascadeTripStatusToParcels } from "../parcels/parcels.service.js";
 import {
   assertFmsAssignmentLocksTx,
   commitBulkFleetRows,
@@ -135,6 +136,8 @@ export interface OperatorBookingDto {
   payment_method: string;
   payment_ref: string | null;
   payment_status: string;
+  booking_channel?: "online" | "dispatcher_booth";
+  booked_by_user_id?: string | null;
   hold_expires_at: string | null;
   status: string;
   created_at: string;
@@ -336,7 +339,7 @@ export async function getOperatorDashboard(
           coalesce(b.service_mode, t.service_mode) AS service_mode,
           b.pickup_stop_sequence, b.dropoff_stop_sequence,
           b.payment_method, b.payment_ref,
-          b.payment_status, b.hold_expires_at, b.status, b.created_at,
+          b.payment_status, b.booking_channel, b.booked_by_user_id, b.hold_expires_at, b.status, b.created_at,
           jsonb_build_object(
             'origin', t.origin,
             'destination', t.destination,
@@ -956,6 +959,11 @@ export async function updateOperatorTrip(
   });
 
   await invalidateTripCaches(tripId);
+  if (patch.live_status === "departed" || patch.live_status === "arrived") {
+    cascadeTripStatusToParcels(tripId, patch.live_status).catch((err) => {
+      console.warn("[parcels] cascade from updateOperatorTrip failed:", err);
+    });
+  }
   return updated;
 }
 
@@ -2002,6 +2010,8 @@ export async function getReconciliationLedger(
       payment_method: string;
       payment_ref: string | null;
       payment_status: string;
+      booking_channel: string;
+      booked_by_name: string | null;
       payment_confirmation_source: string | null;
       payment_confirmed_at: string | null;
       status: string;
@@ -2018,11 +2028,14 @@ export async function getReconciliationLedger(
         b.payment_method,
         b.payment_ref,
         b.payment_status,
+        b.booking_channel,
+        nullif(trim(bp.full_name), '') AS booked_by_name,
         b.payment_confirmation_source,
         b.payment_confirmed_at,
         b.status
       FROM public.bus_bookings b
       JOIN public.trips t ON t.id = b.trip_id
+      LEFT JOIN public.profiles bp ON bp.id = b.booked_by_user_id
       WHERE t.operator_id = ${operator.id}::uuid
         AND (${fromIso}::timestamptz IS NULL OR b.created_at >= ${fromIso}::timestamptz)
         AND (${toIso}::timestamptz IS NULL OR b.created_at <= ${toIso}::timestamptz)
@@ -2039,6 +2052,10 @@ export async function getReconciliationLedger(
       refundedAmount: 0,
       platformCommission: 0,
       netOperatorPayout: 0,
+      onlineTotal: 0,
+      onlineCount: 0,
+      dispatcherTotal: 0,
+      dispatcherCount: 0,
       byMethod: {} as Record<string, { count: number; total: number }>,
     };
 
@@ -2052,6 +2069,13 @@ export async function getReconciliationLedger(
         bucket.total += total;
         if (r.payment_method === "cash") summary.cashCollected += total;
         else summary.mobileMoneyConfirmed += total;
+        if (r.booking_channel === "dispatcher_booth") {
+          summary.dispatcherTotal += total;
+          summary.dispatcherCount += 1;
+        } else {
+          summary.onlineTotal += total;
+          summary.onlineCount += 1;
+        }
       } else if (r.payment_status === "refunded") {
         summary.refundedAmount += total;
       } else if (r.status !== "cancelled") {
@@ -2493,7 +2517,15 @@ export async function createBoothBookingPortal(
     passengerName: string;
     phone: string;
     seats: number[];
-    passengers?: { seatNo: number; name: string; phone?: string }[];
+    passengers?: {
+      seatNo: number;
+      name: string;
+      phone?: string;
+      gender?: "male" | "female" | "other" | "prefer_not_to_say";
+      ageRange?: "child_teen" | "adult" | "senior";
+      hasInfant?: boolean;
+      healthNotes?: string;
+    }[];
     pickupStopId?: string | null;
     dropoffStopId?: string | null;
     pickupStopSequence?: number;
@@ -2554,13 +2586,13 @@ export async function createBoothBookingPortal(
     const bookingId = bookingRows[0]?.id;
     if (!bookingId) throw new Error("Could not load newly created booth booking");
 
-    if (input.markPaid) {
-      await tx`
-        UPDATE public.bus_bookings
-        SET payment_status = 'paid'
-        WHERE id = ${bookingId}::uuid
-      `;
-    }
+    await tx`
+      UPDATE public.bus_bookings
+      SET booking_channel = 'dispatcher_booth',
+          booked_by_user_id = ${userId}::uuid,
+          payment_status = CASE WHEN ${input.markPaid} THEN 'paid' ELSE payment_status END
+      WHERE id = ${bookingId}::uuid
+    `;
 
     const receipt = await fetchSealedBookingReceiptTx(tx, bookingId);
     return {
@@ -2575,6 +2607,113 @@ export async function createBoothBookingPortal(
 
   await invalidateTripCaches(input.tripId);
   return res;
+}
+
+export async function getBoothBookingHistoryPortal(userId: string) {
+  const { operator, role } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const rows = await tx<{
+      id: string;
+      ticket_code: string;
+      passenger_name: string;
+      phone: string;
+      seats: number;
+      seat_codes: string[];
+      total: string | number;
+      payment_method: string;
+      payment_status: string;
+      status: string;
+      created_at: string;
+      depart_at: string;
+      eta_at: string;
+      origin: string;
+      destination: string;
+      pickup_name: string | null;
+      dropoff_name: string | null;
+      is_today: boolean;
+      is_past: boolean;
+      qr_count: number;
+    }[]>`
+      SELECT
+        b.id,
+        b.ticket_code,
+        b.passenger_name,
+        b.phone,
+        b.seats,
+        b.seat_codes,
+        b.total,
+        b.payment_method,
+        b.payment_status,
+        b.status,
+        b.created_at,
+        t.depart_at,
+        t.eta_at,
+        t.origin,
+        t.destination,
+        p.name AS pickup_name,
+        d.name AS dropoff_name,
+        (to_char(b.created_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') = to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD')) AS is_today,
+        (t.eta_at < now()) AS is_past,
+        (SELECT count(*)::int FROM public.passenger_tickets pt WHERE pt.booking_id = b.id) AS qr_count
+      FROM public.bus_bookings b
+      JOIN public.trips t ON t.id = b.trip_id
+      LEFT JOIN public.trip_stops p ON p.id = b.pickup_stop_id
+      LEFT JOIN public.trip_stops d ON d.id = b.dropoff_stop_id
+      WHERE t.operator_id = ${operator.id}::uuid
+        AND b.booking_channel = 'dispatcher_booth'
+        AND (${role} = 'owner' OR b.booked_by_user_id = ${userId}::uuid)
+      ORDER BY b.created_at DESC
+      LIMIT 100
+    `;
+
+    let todayCount = 0;
+    let todayCashCollected = 0;
+    let todayMobileMoney = 0;
+    let todayPendingAmount = 0;
+
+    const bookings = rows.map((r) => {
+      const total = Number(r.total);
+      if (r.is_today && r.status !== "cancelled") {
+        todayCount += 1;
+        if (r.payment_status === "paid") {
+          if (r.payment_method === "cash") todayCashCollected += total;
+          else todayMobileMoney += total;
+        } else if (r.payment_status === "pending") {
+          todayPendingAmount += total;
+        }
+      }
+      return { ...r, total };
+    });
+
+    return {
+      todaySummary: {
+        todayCount,
+        todayCashCollected: Number(todayCashCollected.toFixed(2)),
+        todayMobileMoney: Number(todayMobileMoney.toFixed(2)),
+        todayPendingAmount: Number(todayPendingAmount.toFixed(2)),
+        totalInHand: Number(todayCashCollected.toFixed(2)),
+      },
+      bookings,
+    };
+  });
+}
+
+export async function getBookingReceiptPortal(userId: string, bookingId: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    const chk = await tx<{ id: string }[]>`
+      SELECT b.id FROM public.bus_bookings b
+      JOIN public.trips t ON t.id = b.trip_id
+      WHERE b.id = ${bookingId}::uuid AND t.operator_id = ${operator.id}::uuid
+      LIMIT 1
+    `;
+    if (!chk[0]) throw new NotFoundError("Booking not found");
+    const receipt = await fetchSealedBookingReceiptTx(tx, bookingId);
+    if (!receipt) throw new NotFoundError("Receipt unavailable");
+    return { receipt };
+  });
 }
 
 export interface FleetBusDto {

@@ -52,6 +52,8 @@ import {
   createScheduleTemplate,
   escalateDispatchMessagePortal,
   generateTripsFromTemplate,
+  getBookingReceiptPortal,
+  getBoothBookingHistoryPortal,
   getFmsVehiclesAvailabilityPortal,
   getFmsVehiclesPortal,
   getOperatorAlertsPortal,
@@ -485,6 +487,19 @@ operatorsRoutes.post("/messages/:id/escalate", async (c) => {
   const { id } = idParamSchema.parse({ id: c.req.param("id") });
   const res = await escalateDispatchMessagePortal(auth.userId, id);
   return c.json(res, 200);
+});
+
+operatorsRoutes.get("/bookings/booth-history", async (c) => {
+  const auth = getRequiredAuth(c);
+  const data = await getBoothBookingHistoryPortal(auth.userId);
+  return c.json(data, 200);
+});
+
+operatorsRoutes.get("/bookings/:id/receipt", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const data = await getBookingReceiptPortal(auth.userId, id);
+  return c.json(data, 200);
 });
 
 operatorsRoutes.get("/bookings/lookup/:code", async (c) => {

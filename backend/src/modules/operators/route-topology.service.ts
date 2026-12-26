@@ -189,7 +189,7 @@ export async function provisionRouteAndPublishedFareTx(
       ${routeId}::uuid,
       1,
       ${masterNgwee},
-      ${JSON.stringify(tierMultipliers)}::jsonb,
+      ${JSON.stringify(tierMultipliers)}::text::jsonb,
       ${params.userId}::uuid
     )
     RETURNING id
