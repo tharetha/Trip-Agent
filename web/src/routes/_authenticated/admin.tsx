@@ -339,8 +339,10 @@ function OperatorsTab() {
                     </span>
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    {o.phone} · joined {new Date(o.created_at).toLocaleDateString()} ·{" "}
-                    {o.trip_count ?? 0} trips · {o.staff_count ?? 0} team staff
+                    {o.phone}
+                    {o.tpin ? ` · TPIN: ${o.tpin}` : ""} · joined{" "}
+                    {new Date(o.created_at).toLocaleDateString()} · {o.trip_count ?? 0} trips ·{" "}
+                    {o.staff_count ?? 0} team staff
                     {o.rating_avg ? ` · ${o.rating_avg} ★` : ""}
                   </p>
                 </div>

@@ -11,6 +11,7 @@ export interface OperatorProfile {
     phone: string;
     approved: boolean;
     created_at: string;
+    tpin?: string | null;
     logo_data_url?: string | null;
   } | null;
   role: OperatorStaffRole | null;
@@ -499,6 +500,7 @@ export const operatorService = {
   register(input: {
     name: string;
     phone: string;
+    tpin?: string;
     logoDataUrl?: string;
     documents?: { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string }[];
   }): Promise<{ id: string }> {

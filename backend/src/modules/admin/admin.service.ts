@@ -43,7 +43,7 @@ export async function listOperators(userId: string, page = 0, limit = 50) {
     await assertAdmin(tx, userId);
     return tx`
       SELECT
-        o.id, o.name, o.phone, o.approved, o.created_at, o.logo_data_url,
+        o.id, o.name, o.phone, o.tpin, o.approved, o.created_at, o.logo_data_url,
         coalesce((SELECT count(*)::int FROM public.trips t WHERE t.operator_id = o.id), 0) AS trip_count,
         coalesce((SELECT count(*)::int FROM public.operator_members m WHERE m.operator_id = o.id), 0) AS staff_count,
         coalesce((SELECT round(avg(r.rating)::numeric, 1) FROM public.trip_ratings r WHERE r.operator_id = o.id), null) AS rating_avg,

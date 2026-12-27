@@ -4,6 +4,11 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { getFirebaseWebConfig, sendFirebasePhoneOtp } from "@shared/lib/firebase-auth";
 import { authService } from "@/services/auth.service";
+import { operatorService } from "@/services/operator.service";
+import {
+  OperatorDocUploads,
+  type StagedOperatorDoc,
+} from "@/components/operator-doc-uploads";
 
 /** Only allow same-site paths as a post-sign-in destination. */
 function safePath(p: unknown) {
@@ -36,8 +41,13 @@ type AuthMode = "in" | "up" | "phone_otp" | "email_otp" | "recover";
 function AuthPage() {
   const navigate = useNavigate();
   const { redirect } = Route.useSearch();
+  const isOperatorSignupFlow = redirect.startsWith("/operator");
   const [mode, setMode] = useState<AuthMode>("in");
   const [busy, setBusy] = useState(false);
+
+  // Operator signup logo & PDF documents
+  const [logoDataUrl, setLogoDataUrl] = useState("");
+  const [operatorDocs, setOperatorDocs] = useState<StagedOperatorDoc[]>([]);
 
   // Firebase Phone OTP state
   const [phoneInput, setPhoneInput] = useState("");
@@ -66,6 +76,40 @@ function AuthPage() {
     try {
       if (mode === "in") {
         await authService.login(String(f.get("identifier")), String(f.get("password")));
+        navigate({ to: redirect });
+      } else if (isOperatorSignupFlow) {
+        const businessName = String(f.get("business_name") || "").trim();
+        const businessEmail = String(f.get("business_email") || "").trim();
+        const phone = String(f.get("phone") || "").trim();
+        const tpin = String(f.get("tpin") || "").trim();
+        const password = String(f.get("password") || "");
+
+        await authService.register({
+          fullName: businessName,
+          phone,
+          email: businessEmail,
+          password,
+        });
+
+        // Automatically sign in so we can attach the company record, TPIN, logo & PDFs in one step
+        await authService.login(businessEmail || phone, password);
+
+        await operatorService.register({
+          name: businessName,
+          phone,
+          tpin,
+          ...(logoDataUrl ? { logoDataUrl } : {}),
+          documents: operatorDocs.map(({ docLabel, fileName, mimeType, fileBase64 }) => ({
+            docLabel,
+            fileName,
+            mimeType,
+            fileBase64,
+          })),
+        });
+
+        toast.success(
+          "Operator account created! Your business documents are queued for Admin verification.",
+        );
         navigate({ to: redirect });
       } else {
         await authService.register({
@@ -162,13 +206,17 @@ function AuthPage() {
     }
   }
 
+  const containerWidth = isOperatorSignupFlow && mode === "up" ? "max-w-xl" : "max-w-md";
+
   return (
-    <main className="mx-auto max-w-md px-4 py-14">
+    <main className={`mx-auto ${containerWidth} px-4 py-14`}>
       <h1 className="text-3xl font-semibold">
         {mode === "in"
           ? "Welcome back"
           : mode === "up"
-            ? "Create your account"
+            ? isOperatorSignupFlow
+              ? "Register your operator account"
+              : "Create your account"
             : mode === "phone_otp"
               ? "Phone verification"
               : mode === "email_otp"
@@ -176,9 +224,11 @@ function AuthPage() {
                 : "Reset password"}
       </h1>
       <p className="mt-1 text-sm text-muted-foreground">
-        {redirect.startsWith("/trip/")
-          ? "Sign in to finish booking your seats (Guest browsing remains open)."
-          : "Sign in with your phone number or email to book and manage tickets."}
+        {isOperatorSignupFlow && mode === "up"
+          ? "Enter your business details, TPIN, company logo, and up to 5 legal PDF documents for Admin verification."
+          : redirect.startsWith("/trip/")
+            ? "Sign in to finish booking your seats (Guest browsing remains open)."
+            : "Sign in with your phone number or email to book and manage tickets."}
       </p>
 
       <div className="mt-5 flex flex-wrap gap-1.5 text-xs font-semibold">
@@ -209,8 +259,57 @@ function AuthPage() {
       </div>
 
       {(mode === "in" || mode === "up") && (
-        <form onSubmit={submitPasswordAuth} className="mt-5 space-y-3 rounded-2xl bg-card p-6 shadow-sm">
-          {mode === "up" ? (
+        <form onSubmit={submitPasswordAuth} className="mt-5 space-y-3 rounded-2xl border bg-card p-6 shadow-sm">
+          {mode === "up" && isOperatorSignupFlow ? (
+            <>
+              <input
+                name="business_name"
+                required
+                placeholder="Business Name (e.g. Mazhandu Family Bus)"
+                className="input"
+              />
+              <input
+                name="business_email"
+                type="email"
+                required
+                placeholder="Business Email"
+                className="input"
+              />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <input
+                  name="phone"
+                  required
+                  minLength={9}
+                  type="tel"
+                  placeholder="Phone Number (e.g. 0971234567)"
+                  className="input"
+                />
+                <input
+                  name="tpin"
+                  required
+                  minLength={4}
+                  maxLength={40}
+                  placeholder="TPIN (Tax Payer ID)"
+                  className="input uppercase"
+                />
+              </div>
+              <input
+                name="password"
+                type="password"
+                required
+                minLength={8}
+                placeholder="Password (8+ characters)"
+                className="input"
+              />
+
+              <OperatorDocUploads
+                logoDataUrl={logoDataUrl}
+                onLogoChange={setLogoDataUrl}
+                docs={operatorDocs}
+                onDocsChange={setOperatorDocs}
+              />
+            </>
+          ) : mode === "up" ? (
             <>
               <input name="full_name" required placeholder="Full name" className="input" />
               <input
@@ -227,28 +326,44 @@ function AuthPage() {
                 placeholder="Email (optional, recommended for recovery)"
                 className="input"
               />
+              <input
+                name="password"
+                type="password"
+                required
+                minLength={8}
+                placeholder="Password (8+ characters)"
+                className="input"
+              />
             </>
           ) : (
-            <input
-              name="identifier"
-              required
-              placeholder="Phone number or email"
-              className="input"
-            />
+            <>
+              <input
+                name="identifier"
+                required
+                placeholder="Phone number or email"
+                className="input"
+              />
+              <input
+                name="password"
+                type="password"
+                required
+                minLength={8}
+                placeholder="Password (8+ characters)"
+                className="input"
+              />
+            </>
           )}
-          <input
-            name="password"
-            type="password"
-            required
-            minLength={8}
-            placeholder="Password (8+ characters)"
-            className="input"
-          />
           <button
             disabled={busy}
             className="w-full rounded-xl bg-primary py-3 font-bold text-primary-foreground disabled:opacity-60"
           >
-            {mode === "in" ? "Sign in" : "Create account"}
+            {busy
+              ? "Please wait…"
+              : mode === "in"
+                ? "Sign in"
+                : isOperatorSignupFlow
+                  ? "Create Operator Account & Submit Documents"
+                  : "Create account"}
           </button>
         </form>
       )}

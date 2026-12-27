@@ -175,9 +175,9 @@ export async function getOperatorProfile(userId: string): Promise<{
 }> {
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     const [memberRows, roleRows] = await Promise.all([
-      tx<(OperatorDto & { logo_data_url: string | null; staff_role: OperatorStaffRole; is_active: boolean; has_conductors: boolean })[]>`
+      tx<(OperatorDto & { tpin: string | null; logo_data_url: string | null; staff_role: OperatorStaffRole; is_active: boolean; has_conductors: boolean })[]>`
         SELECT
-          o.id, o.name, o.phone, o.approved, o.created_at, o.logo_data_url,
+          o.id, o.name, o.phone, o.approved, o.created_at, o.tpin, o.logo_data_url,
           m.role::text AS staff_role,
           m.is_active,
           exists (
@@ -203,6 +203,7 @@ export async function getOperatorProfile(userId: string): Promise<{
           phone: first.phone,
           approved: first.approved,
           created_at: first.created_at,
+          ...(first.tpin ? { tpin: first.tpin } : {}),
           ...(first.logo_data_url ? { logo_data_url: first.logo_data_url } : {}),
         }
         : null,
@@ -249,6 +250,7 @@ export async function registerOperator(
   input: {
     name: string;
     phone: string;
+    tpin?: string;
     logoDataUrl?: string;
     documents?: { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string }[];
   },
@@ -274,9 +276,13 @@ export async function registerOperator(
     const id = rows[0]?.id;
     if (!id) throw new Error("Failed to register operator");
 
-    if (input.logoDataUrl) {
+    const tpinVal = input.tpin?.trim() || null;
+    if (input.logoDataUrl || tpinVal) {
       await tx`
-        UPDATE public.operators SET logo_data_url = ${input.logoDataUrl} WHERE id = ${id}::uuid
+        UPDATE public.operators
+        SET logo_data_url = COALESCE(${input.logoDataUrl ?? null}, logo_data_url),
+            tpin = COALESCE(${tpinVal}, tpin)
+        WHERE id = ${id}::uuid
       `;
     }
 

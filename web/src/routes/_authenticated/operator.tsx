@@ -34,6 +34,11 @@ import {
   type SeatTierConfig,
 } from "@/lib/bus";
 import { Button } from "@/components/ui/button";
+import {
+  OperatorDocUploads,
+  readFileAsDataUrl,
+  type StagedOperatorDoc,
+} from "@/components/operator-doc-uploads";
 import { authService } from "@/services/auth.service";
 import { operatorService, type OperatorStaffMember } from "@/services/operator.service";
 
@@ -167,6 +172,7 @@ const DOC_PRESET_LABELS = [
 function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) {
   const qc = useQueryClient();
   const [docLabel, setDocLabel] = useState<string>(DOC_PRESET_LABELS[0]);
+  const [pdfDrag, setPdfDrag] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const docsQ = useQuery({
@@ -196,29 +202,41 @@ function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) 
     }
   }
 
-  async function onPickPdf(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      toast.error("Only PDF files are allowed.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("PDF must be 5 MB or smaller.");
+  async function uploadPdfFiles(fileList: FileList | File[]) {
+    const incoming = Array.from(fileList);
+    const remaining = 5 - docs.length;
+    if (remaining <= 0) {
+      toast.error("Maximum of 5 legal PDF documents reached.");
       return;
     }
     setBusy(true);
     try {
-      const fileBase64 = await readFileAsDataUrl(file);
-      await operatorService.uploadDocument({
-        docLabel: docLabel.trim() || "Business Document",
-        fileName: file.name,
-        mimeType: "application/pdf",
-        fileBase64,
-      });
-      toast.success("PDF uploaded for Admin review.");
-      qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+      let uploaded = 0;
+      for (const file of incoming.slice(0, remaining)) {
+        if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+          toast.error(`${file.name}: Only PDF files are allowed.`);
+          continue;
+        }
+        if (file.size > 5 * 1024 * 1024) {
+          toast.error(`${file.name}: PDF must be 5 MB or smaller.`);
+          continue;
+        }
+        const fileBase64 = await readFileAsDataUrl(file);
+        await operatorService.uploadDocument({
+          docLabel:
+            uploaded === 0 && docLabel.trim()
+              ? docLabel.trim()
+              : DOC_PRESET_LABELS[Math.min(docs.length + uploaded, DOC_PRESET_LABELS.length - 1)],
+          fileName: file.name,
+          mimeType: "application/pdf",
+          fileBase64,
+        });
+        uploaded += 1;
+      }
+      if (uploaded > 0) {
+        toast.success(`Uploaded ${uploaded} PDF(s) for Admin review.`);
+        qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not upload PDF");
     } finally {
@@ -244,22 +262,47 @@ function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) 
         </label>
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <input
+        value={docLabel}
+        onChange={(e) => setDocLabel(e.target.value)}
+        placeholder="Document label (e.g. PACRA Certificate)"
+        className="input bg-white text-xs"
+      />
+      <label
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (docs.length < 5 && !busy) setPdfDrag(true);
+        }}
+        onDragLeave={() => setPdfDrag(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setPdfDrag(false);
+          void uploadPdfFiles(e.dataTransfer.files);
+        }}
+        className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed bg-white px-4 py-4 text-center transition ${
+          docs.length >= 5 || busy
+            ? "pointer-events-none opacity-50"
+            : pdfDrag
+              ? "cursor-pointer border-primary bg-primary/5"
+              : "cursor-pointer border-amber-700/30 hover:border-primary"
+        }`}
+      >
+        <span className="font-bold text-amber-950">
+          {docs.length >= 5 ? "Maximum 5 PDFs uploaded" : "Drag & drop PDF(s) here or click to browse"}
+        </span>
+        <span className="mt-0.5 text-[11px] text-muted-foreground">PDF only · max 5 MB per file</span>
         <input
-          value={docLabel}
-          onChange={(e) => setDocLabel(e.target.value)}
-          placeholder="Document label"
-          className="input flex-1 bg-white text-xs"
+          type="file"
+          accept="application/pdf,.pdf"
+          multiple
+          disabled={docs.length >= 5 || busy}
+          onChange={(e) => {
+            if (e.target.files) void uploadPdfFiles(e.target.files);
+            e.target.value = "";
+          }}
+          className="hidden"
         />
-        <label
-          className={`inline-flex cursor-pointer items-center rounded-xl bg-primary px-3.5 py-2 font-bold text-primary-foreground ${
-            docs.length >= 5 || busy ? "pointer-events-none opacity-40" : ""
-          }`}
-        >
-          + Upload PDF
-          <input type="file" accept="application/pdf,.pdf" disabled={docs.length >= 5 || busy} onChange={onPickPdf} className="hidden" />
-        </label>
-      </div>
+      </label>
 
       {docs.length > 0 && (
         <ul className="space-y-1.5">
@@ -290,76 +333,10 @@ function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) 
   );
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Could not read file"));
-    reader.readAsDataURL(file);
-  });
-}
-
 function Register({ onDone }: { onDone: () => void }) {
   const [logoDataUrl, setLogoDataUrl] = useState<string>("");
-  const [docLabel, setDocLabel] = useState<string>(DOC_PRESET_LABELS[0]);
-  const [docs, setDocs] = useState<
-    { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string; sizeBytes: number }[]
-  >([]);
+  const [docs, setDocs] = useState<StagedOperatorDoc[]>([]);
   const [busy, setBusy] = useState(false);
-
-  async function onPickLogo(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
-      toast.error("Logo must be a PNG, JPEG, or WebP image.");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("Logo image must be under 2 MB.");
-      return;
-    }
-    try {
-      const url = await readFileAsDataUrl(file);
-      setLogoDataUrl(url);
-    } catch {
-      toast.error("Could not load logo preview.");
-    }
-  }
-
-  async function onPickPdf(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    if (docs.length >= 5) {
-      toast.error("You can attach up to 5 legal/business PDF documents.");
-      return;
-    }
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      toast.error("Only PDF files are accepted for business verification documents.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Each PDF must be 5 MB or smaller.");
-      return;
-    }
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      setDocs((prev) => [
-        ...prev,
-        {
-          docLabel: docLabel.trim() || "Business Document",
-          fileName: file.name,
-          mimeType: "application/pdf",
-          fileBase64: dataUrl,
-          sizeBytes: file.size,
-        },
-      ]);
-      const nextPreset = DOC_PRESET_LABELS[Math.min(docs.length + 1, DOC_PRESET_LABELS.length - 1)];
-      setDocLabel(nextPreset);
-    } catch {
-      toast.error("Could not read PDF file.");
-    }
-  }
 
   return (
     <form
@@ -372,6 +349,7 @@ function Register({ onDone }: { onDone: () => void }) {
           await operatorService.register({
             name: String(f.get("name")),
             phone: String(f.get("phone")),
+            tpin: String(f.get("tpin") || "").trim(),
             ...(logoDataUrl ? { logoDataUrl } : {}),
             documents: docs.map(({ docLabel: l, fileName, mimeType, fileBase64 }) => ({
               docLabel: l,
@@ -392,102 +370,23 @@ function Register({ onDone }: { onDone: () => void }) {
       <div>
         <h2 className="text-xl font-semibold">Register your bus company</h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Upload your company logo and up to 5 legal/business PDF documents for verification in
-          the Admin Command Center.
+          Enter your business details, TPIN, company logo, and up to 5 legal/business PDF documents
+          for verification in the Admin Command Center.
         </p>
       </div>
 
-      <input name="name" required placeholder="Company name (e.g. Mazhandu Family Bus)" className="input" />
-      <input name="phone" required placeholder="Mobile Money / contact number" className="input" />
-
-      {/* Company Logo Upload */}
-      <div className="rounded-xl border bg-background p-4">
-        <p className="text-xs font-bold uppercase text-muted-foreground">Company Logo (PNG / JPG / WebP · max 2 MB)</p>
-        <div className="mt-2 flex items-center gap-3">
-          {logoDataUrl ? (
-            <img src={logoDataUrl} alt="Logo preview" className="size-14 rounded-xl border bg-white object-contain p-1" />
-          ) : (
-            <div className="flex size-14 items-center justify-center rounded-xl border border-dashed text-[10px] text-muted-foreground">
-              Logo
-            </div>
-          )}
-          <div className="flex-1 space-y-1">
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={onPickLogo}
-              className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:font-semibold file:text-primary"
-            />
-            {logoDataUrl && (
-              <button
-                type="button"
-                onClick={() => setLogoDataUrl("")}
-                className="text-[11px] text-destructive underline"
-              >
-                Remove logo
-              </button>
-            )}
-          </div>
-        </div>
+      <input name="name" required placeholder="Business Name (e.g. Mazhandu Family Bus)" className="input" />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <input name="phone" required placeholder="Phone Number (Mobile Money)" className="input" />
+        <input name="tpin" required minLength={4} maxLength={40} placeholder="TPIN (Tax Payer ID)" className="input uppercase" />
       </div>
 
-      {/* Up to 5 Legal / Business PDF Documents */}
-      <div className="space-y-2.5 rounded-xl border bg-background p-4">
-        <div className="flex items-center justify-between">
-          <p className="text-xs font-bold uppercase text-muted-foreground">
-            Business &amp; Legal Documents (PDF · {docs.length}/5)
-          </p>
-          <span className="text-[11px] text-muted-foreground">Max 5 MB each</span>
-        </div>
-
-        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-          <input
-            value={docLabel}
-            onChange={(e) => setDocLabel(e.target.value)}
-            placeholder="Document name (e.g. PACRA Certificate)"
-            className="input text-xs"
-          />
-          <label
-            className={`inline-flex cursor-pointer items-center justify-center rounded-xl border border-primary/40 bg-primary/10 px-4 py-2 text-xs font-bold text-primary ${
-              docs.length >= 5 ? "pointer-events-none opacity-40" : ""
-            }`}
-          >
-            + Attach PDF
-            <input
-              type="file"
-              accept="application/pdf,.pdf"
-              disabled={docs.length >= 5}
-              onChange={onPickPdf}
-              className="hidden"
-            />
-          </label>
-        </div>
-
-        {docs.length > 0 && (
-          <ul className="space-y-1.5 pt-1">
-            {docs.map((d, idx) => (
-              <li
-                key={`${d.fileName}-${idx}`}
-                className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="truncate font-semibold">{d.docLabel}</p>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    {d.fileName} · {(d.sizeBytes / 1024).toFixed(0)} KB
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setDocs((prev) => prev.filter((_, i) => i !== idx))}
-                  className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-destructive"
-                >
-                  Remove
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <OperatorDocUploads
+        logoDataUrl={logoDataUrl}
+        onLogoChange={setLogoDataUrl}
+        docs={docs}
+        onDocsChange={setDocs}
+      />
 
       <p className="text-xs text-muted-foreground">
         Travellers send Mobile Money payments to this number. Your account becomes the company Owner.

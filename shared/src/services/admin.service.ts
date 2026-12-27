@@ -22,6 +22,7 @@ export interface AdminOperator {
   phone: string;
   approved: boolean;
   created_at: string;
+  tpin?: string | null;
   logo_data_url?: string | null;
   trip_count?: number;
   staff_count?: number;

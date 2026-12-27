@@ -51,8 +51,9 @@ export const operatorDocInputSchema = z.object({
 });
 
 export const registerOperatorSchema = z.object({
-  name: z.string().trim().min(2, "Company name is required").max(160),
+  name: z.string().trim().min(2, "Business name is required").max(160),
   phone: z.string().trim().min(6, "Phone number is required").max(40),
+  tpin: z.string().trim().min(4, "TPIN is required").max(40).optional().or(z.literal("")),
   logoDataUrl: z
     .string()
     .trim()
