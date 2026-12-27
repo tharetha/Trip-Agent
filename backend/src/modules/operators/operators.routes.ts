@@ -21,6 +21,8 @@ import {
   overrideVehicleStatusSchema,
   publishFareVersionSchema,
   reconciliationQuerySchema,
+  operatorLogoSchema,
+  operatorDocInputSchema,
   registerOperatorSchema,
   seatBlockSchema,
   seatNoParamSchema,
@@ -86,6 +88,10 @@ import {
   updateScheduleTemplateDayAssignment,
   updateTripGps,
   upsertFmsVehiclePortal,
+  addOwnOperatorDocument,
+  deleteOwnOperatorDocument,
+  listOwnOperatorDocuments,
+  updateOwnOperatorLogo,
 } from "./operators.service.js";
 import {
   advanceStopBodySchema,
@@ -112,6 +118,33 @@ operatorsRoutes.post("/register", async (c) => {
   const body = registerOperatorSchema.parse(await c.req.json());
   const id = await registerOperator(auth.userId, body);
   return c.json({ id }, 201);
+});
+
+operatorsRoutes.get("/documents", async (c) => {
+  const auth = getRequiredAuth(c);
+  const documents = await listOwnOperatorDocuments(auth.userId);
+  return c.json({ documents }, 200);
+});
+
+operatorsRoutes.post("/documents", async (c) => {
+  const auth = getRequiredAuth(c);
+  const body = operatorDocInputSchema.parse(await c.req.json());
+  const res = await addOwnOperatorDocument(auth.userId, body);
+  return c.json(res, 201);
+});
+
+operatorsRoutes.delete("/documents/:id", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const res = await deleteOwnOperatorDocument(auth.userId, id);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.patch("/logo", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { logoDataUrl } = operatorLogoSchema.parse(await c.req.json());
+  const res = await updateOwnOperatorLogo(auth.userId, logoDataUrl);
+  return c.json(res, 200);
 });
 
 operatorsRoutes.get("/dashboard", async (c) => {

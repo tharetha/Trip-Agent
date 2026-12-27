@@ -43,15 +43,70 @@ export async function listOperators(userId: string, page = 0, limit = 50) {
     await assertAdmin(tx, userId);
     return tx`
       SELECT
-        o.id, o.name, o.phone, o.approved, o.created_at,
+        o.id, o.name, o.phone, o.approved, o.created_at, o.logo_data_url,
         coalesce((SELECT count(*)::int FROM public.trips t WHERE t.operator_id = o.id), 0) AS trip_count,
         coalesce((SELECT count(*)::int FROM public.operator_members m WHERE m.operator_id = o.id), 0) AS staff_count,
-        coalesce((SELECT round(avg(r.rating)::numeric, 1) FROM public.trip_ratings r WHERE r.operator_id = o.id), null) AS rating_avg
+        coalesce((SELECT round(avg(r.rating)::numeric, 1) FROM public.trip_ratings r WHERE r.operator_id = o.id), null) AS rating_avg,
+        coalesce(
+          (
+            SELECT jsonb_agg(
+              jsonb_build_object(
+                'id', d.id,
+                'doc_label', d.doc_label,
+                'file_name', d.file_name,
+                'size_bytes', d.size_bytes,
+                'status', d.status,
+                'admin_notes', d.admin_notes,
+                'created_at', d.created_at
+              )
+              ORDER BY d.created_at ASC
+            )
+            FROM public.operator_documents d
+            WHERE d.operator_id = o.id
+          ),
+          '[]'::jsonb
+        ) AS documents
       FROM public.operators o
       ORDER BY o.approved ASC, o.created_at DESC
       LIMIT ${limit}
       OFFSET ${offset}
     `;
+  });
+}
+
+export async function getOperatorDocumentBinary(userId: string, operatorId: string, docId: string) {
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    await assertAdmin(tx, userId);
+    const rows = await tx<{ file_name: string; mime_type: string; file_base64: string }[]>`
+      SELECT file_name, mime_type, file_base64
+      FROM public.operator_documents
+      WHERE id = ${docId}::uuid AND operator_id = ${operatorId}::uuid
+      LIMIT 1
+    `;
+    if (!rows[0]) throw new NotFoundError("Document not found");
+    return rows[0];
+  });
+}
+
+export async function reviewOperatorDocument(
+  userId: string,
+  operatorId: string,
+  docId: string,
+  patch: { status: "pending" | "approved" | "rejected"; adminNotes?: string },
+) {
+  return withDbContext({ role: "authenticated", userId }, async (tx) => {
+    await assertAdmin(tx, userId);
+    const rows = await tx<{ id: string; status: string }[]>`
+      UPDATE public.operator_documents
+      SET status = ${patch.status},
+          admin_notes = ${patch.adminNotes ?? null},
+          reviewed_by = ${userId}::uuid,
+          reviewed_at = now()
+      WHERE id = ${docId}::uuid AND operator_id = ${operatorId}::uuid
+      RETURNING id, status
+    `;
+    if (!rows[0]) throw new NotFoundError("Document not found");
+    return rows[0];
   });
 }
 

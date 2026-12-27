@@ -96,18 +96,27 @@ function Operator() {
   return (
     <main className="mx-auto max-w-6xl px-4 py-10">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-semibold">{op ? op.name : "Operator dashboard"}</h1>
-          {op && (
-            <p
-              className={`text-sm ${op.approved ? "text-muted-foreground" : "font-bold text-destructive"
-                }`}
-            >
-              {op.approved
-                ? `Approved · ${role === "owner" ? "Owner Web Portal" : "Dispatcher Scoped Portal"}`
-                : "Waiting for approval — your trips won't show to travellers yet"}
-            </p>
+        <div className="flex items-center gap-3">
+          {op?.logo_data_url && (
+            <img
+              src={op.logo_data_url}
+              alt={`${op.name} logo`}
+              className="size-12 rounded-xl border bg-white object-contain p-1"
+            />
           )}
+          <div>
+            <h1 className="text-3xl font-semibold">{op ? op.name : "Operator dashboard"}</h1>
+            {op && (
+              <p
+                className={`text-sm ${op.approved ? "text-muted-foreground" : "font-bold text-destructive"
+                  }`}
+              >
+                {op.approved
+                  ? `Approved · ${role === "owner" ? "Owner Web Portal" : "Dispatcher Scoped Portal"}`
+                  : "Waiting for approval — upload your company logo & legal PDFs below"}
+              </p>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           {op && (
@@ -134,7 +143,12 @@ function Operator() {
         </div>
       </div>
       {op && role ? (
-        <Dashboard operatorId={op.id} role={role as "owner" | "dispatcher"} />
+        <>
+          {!op.approved && role === "owner" && (
+            <PendingVerificationDocsPanel onUpdated={() => qc.invalidateQueries({ queryKey: ["op-me"] })} />
+          )}
+          <Dashboard operatorId={op.id} role={role as "owner" | "dispatcher"} />
+        </>
       ) : (
         <Register onDone={() => qc.invalidateQueries({ queryKey: ["op-me"] })} />
       )}
@@ -142,33 +156,347 @@ function Operator() {
   );
 }
 
+const DOC_PRESET_LABELS = [
+  "PACRA Certificate of Incorporation",
+  "RTSA Road Service License",
+  "ZRA Tax Clearance Certificate",
+  "Fleet Insurance Policy",
+  "Director NRC / Business Permit",
+] as const;
+
+function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) {
+  const qc = useQueryClient();
+  const [docLabel, setDocLabel] = useState<string>(DOC_PRESET_LABELS[0]);
+  const [busy, setBusy] = useState(false);
+
+  const docsQ = useQuery({
+    queryKey: ["op-own-docs"],
+    queryFn: () => operatorService.listDocuments(),
+  });
+  const docs = docsQ.data ?? [];
+
+  async function onPickLogo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type) || file.size > 2 * 1024 * 1024) {
+      toast.error("Choose a PNG/JPG/WebP logo under 2 MB.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const logoDataUrl = await readFileAsDataUrl(file);
+      await operatorService.updateLogo(logoDataUrl);
+      toast.success("Company logo updated.");
+      onUpdated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not upload logo");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onPickPdf(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      toast.error("Only PDF files are allowed.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("PDF must be 5 MB or smaller.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const fileBase64 = await readFileAsDataUrl(file);
+      await operatorService.uploadDocument({
+        docLabel: docLabel.trim() || "Business Document",
+        fileName: file.name,
+        mimeType: "application/pdf",
+        fileBase64,
+      });
+      toast.success("PDF uploaded for Admin review.");
+      qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not upload PDF");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="mt-6 space-y-3 rounded-2xl border border-amber-500/40 bg-amber-50/70 p-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-bold text-amber-950">
+            Account Verification Documents ({docs.length}/5 PDF)
+          </p>
+          <p className="text-amber-900">
+            Upload your company logo and legal PDFs so the Trip Agent Admin Command Center can
+            verify and activate your account.
+          </p>
+        </div>
+        <label className="cursor-pointer rounded-xl border border-amber-700/30 bg-white px-3 py-1.5 font-semibold text-amber-950">
+          Update Logo
+          <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} onChange={onPickLogo} className="hidden" />
+        </label>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <input
+          value={docLabel}
+          onChange={(e) => setDocLabel(e.target.value)}
+          placeholder="Document label"
+          className="input flex-1 bg-white text-xs"
+        />
+        <label
+          className={`inline-flex cursor-pointer items-center rounded-xl bg-primary px-3.5 py-2 font-bold text-primary-foreground ${
+            docs.length >= 5 || busy ? "pointer-events-none opacity-40" : ""
+          }`}
+        >
+          + Upload PDF
+          <input type="file" accept="application/pdf,.pdf" disabled={docs.length >= 5 || busy} onChange={onPickPdf} className="hidden" />
+        </label>
+      </div>
+
+      {docs.length > 0 && (
+        <ul className="space-y-1.5">
+          {docs.map((d) => (
+            <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2">
+              <span>
+                <strong>{d.doc_label}</strong> · {d.file_name} ({(d.size_bytes / 1024).toFixed(0)} KB) ·{" "}
+                <span className="font-bold uppercase">{d.status}</span>
+                {d.admin_notes ? ` — ${d.admin_notes}` : ""}
+              </span>
+              {d.status !== "approved" && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await operatorService.deleteDocument(d.id);
+                    qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+                  }}
+                  className="text-[11px] font-semibold text-destructive underline"
+                >
+                  Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
 function Register({ onDone }: { onDone: () => void }) {
+  const [logoDataUrl, setLogoDataUrl] = useState<string>("");
+  const [docLabel, setDocLabel] = useState<string>(DOC_PRESET_LABELS[0]);
+  const [docs, setDocs] = useState<
+    { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string; sizeBytes: number }[]
+  >([]);
+  const [busy, setBusy] = useState(false);
+
+  async function onPickLogo(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+      toast.error("Logo must be a PNG, JPEG, or WebP image.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error("Logo image must be under 2 MB.");
+      return;
+    }
+    try {
+      const url = await readFileAsDataUrl(file);
+      setLogoDataUrl(url);
+    } catch {
+      toast.error("Could not load logo preview.");
+    }
+  }
+
+  async function onPickPdf(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (docs.length >= 5) {
+      toast.error("You can attach up to 5 legal/business PDF documents.");
+      return;
+    }
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      toast.error("Only PDF files are accepted for business verification documents.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Each PDF must be 5 MB or smaller.");
+      return;
+    }
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      setDocs((prev) => [
+        ...prev,
+        {
+          docLabel: docLabel.trim() || "Business Document",
+          fileName: file.name,
+          mimeType: "application/pdf",
+          fileBase64: dataUrl,
+          sizeBytes: file.size,
+        },
+      ]);
+      const nextPreset = DOC_PRESET_LABELS[Math.min(docs.length + 1, DOC_PRESET_LABELS.length - 1)];
+      setDocLabel(nextPreset);
+    } catch {
+      toast.error("Could not read PDF file.");
+    }
+  }
+
   return (
     <form
-      className="mt-8 max-w-md space-y-3 rounded-2xl bg-card p-6 shadow-sm"
+      className="mt-8 max-w-xl space-y-4 rounded-2xl border bg-card p-6 shadow-sm"
       onSubmit={async (e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
+        setBusy(true);
         try {
           await operatorService.register({
             name: String(f.get("name")),
             phone: String(f.get("phone")),
+            ...(logoDataUrl ? { logoDataUrl } : {}),
+            documents: docs.map(({ docLabel: l, fileName, mimeType, fileBase64 }) => ({
+              docLabel: l,
+              fileName,
+              mimeType,
+              fileBase64,
+            })),
           });
-          toast.success("Company registered as Owner. We'll review it shortly.");
+          toast.success("Company registered! Your logo & documents are queued for Admin verification.");
           onDone();
         } catch (err) {
           toast.error(err instanceof Error ? err.message : "Registration failed");
+        } finally {
+          setBusy(false);
         }
       }}
     >
-      <h2 className="text-xl font-semibold">Register your bus company</h2>
+      <div>
+        <h2 className="text-xl font-semibold">Register your bus company</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Upload your company logo and up to 5 legal/business PDF documents for verification in
+          the Admin Command Center.
+        </p>
+      </div>
+
       <input name="name" required placeholder="Company name (e.g. Mazhandu Family Bus)" className="input" />
       <input name="phone" required placeholder="Mobile Money / contact number" className="input" />
+
+      {/* Company Logo Upload */}
+      <div className="rounded-xl border bg-background p-4">
+        <p className="text-xs font-bold uppercase text-muted-foreground">Company Logo (PNG / JPG / WebP · max 2 MB)</p>
+        <div className="mt-2 flex items-center gap-3">
+          {logoDataUrl ? (
+            <img src={logoDataUrl} alt="Logo preview" className="size-14 rounded-xl border bg-white object-contain p-1" />
+          ) : (
+            <div className="flex size-14 items-center justify-center rounded-xl border border-dashed text-[10px] text-muted-foreground">
+              Logo
+            </div>
+          )}
+          <div className="flex-1 space-y-1">
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={onPickLogo}
+              className="block w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-primary/10 file:px-3 file:py-1.5 file:font-semibold file:text-primary"
+            />
+            {logoDataUrl && (
+              <button
+                type="button"
+                onClick={() => setLogoDataUrl("")}
+                className="text-[11px] text-destructive underline"
+              >
+                Remove logo
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Up to 5 Legal / Business PDF Documents */}
+      <div className="space-y-2.5 rounded-xl border bg-background p-4">
+        <div className="flex items-center justify-between">
+          <p className="text-xs font-bold uppercase text-muted-foreground">
+            Business &amp; Legal Documents (PDF · {docs.length}/5)
+          </p>
+          <span className="text-[11px] text-muted-foreground">Max 5 MB each</span>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+          <input
+            value={docLabel}
+            onChange={(e) => setDocLabel(e.target.value)}
+            placeholder="Document name (e.g. PACRA Certificate)"
+            className="input text-xs"
+          />
+          <label
+            className={`inline-flex cursor-pointer items-center justify-center rounded-xl border border-primary/40 bg-primary/10 px-4 py-2 text-xs font-bold text-primary ${
+              docs.length >= 5 ? "pointer-events-none opacity-40" : ""
+            }`}
+          >
+            + Attach PDF
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              disabled={docs.length >= 5}
+              onChange={onPickPdf}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        {docs.length > 0 && (
+          <ul className="space-y-1.5 pt-1">
+            {docs.map((d, idx) => (
+              <li
+                key={`${d.fileName}-${idx}`}
+                className="flex items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{d.docLabel}</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    {d.fileName} · {(d.sizeBytes / 1024).toFixed(0)} KB
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDocs((prev) => prev.filter((_, i) => i !== idx))}
+                  className="rounded-lg border px-2 py-1 text-[11px] font-semibold text-destructive"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       <p className="text-xs text-muted-foreground">
         Travellers send Mobile Money payments to this number. Your account becomes the company Owner.
       </p>
-      <button className="w-full rounded-xl bg-accent py-3 font-bold text-accent-foreground">
-        Register
+      <button
+        disabled={busy}
+        className="w-full rounded-xl bg-accent py-3 font-bold text-accent-foreground disabled:opacity-50"
+      >
+        {busy ? "Submitting registration…" : "Register & Submit for Verification"}
       </button>
     </form>
   );

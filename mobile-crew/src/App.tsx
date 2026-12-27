@@ -1932,46 +1932,19 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
                   after the bus departs from the starting station).
                 </div>
               )}
-              {isEnroute && (
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <label className="font-semibold">
-                    Pick-up stop
-                    <select
-                      value={activePickupSeq}
-                      onChange={(e) => {
-                        const nextP = Number(e.target.value);
-                        setPickupSeq(nextP);
-                        if (activeDropoffSeq <= nextP) setDropoffSeq(nextP + 1);
-                        setSeats([]);
-                      }}
-                      className="input mt-1"
-                    >
-                      {pickupStops.map((s) => (
-                        <option key={s.id} value={s.stop_sequence ?? 1}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="font-semibold">
-                    Drop-off stop
-                    <select
-                      value={activeDropoffSeq}
-                      onChange={(e) => {
-                        setDropoffSeq(Number(e.target.value));
-                        setSeats([]);
-                      }}
-                      className="input mt-1"
-                    >
-                      {dropStops.map((s) => (
-                        <option key={s.id} value={s.stop_sequence ?? 2}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
-              )}
+              <div className="rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3.5 text-center">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  {quoteQ.data?.pickupStopName ?? t.origin} → {quoteQ.data?.dropoffStopName ?? t.destination}
+                </p>
+                <p className="mt-1 font-display text-4xl font-bold tracking-tight text-primary">
+                  {seats.length === 0 ? "K 0.00" : kwacha(total)}
+                </p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {seats.length === 0
+                    ? `${activeSeatsLeft} seat${activeSeatsLeft === 1 ? "" : "s"} available · Tap seat(s) below to calculate fare`
+                    : `${seats.length} seat${seats.length === 1 ? "" : "s"} selected`}
+                </p>
+              </div>
 
               <div className="space-y-2 rounded-2xl border bg-card p-3">
                 <p className="text-xs font-bold">

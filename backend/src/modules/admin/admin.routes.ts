@@ -6,6 +6,7 @@ import {
   approveOperatorSchema,
   createDiscrepancySchema,
   createPromoSchema,
+  reviewOperatorDocSchema,
   systemMaintenanceSchema,
   updateAdminRecordSchema,
   updateDiscrepancySchema,
@@ -22,6 +23,8 @@ import {
   listOperators,
   listPromos,
   listTravelBookings,
+  getOperatorDocumentBinary,
+  reviewOperatorDocument,
   runAdminMaintenance,
   setOperatorApproved,
   updateDiscrepancy,
@@ -60,6 +63,32 @@ adminRoutes.patch("/operators/:id", async (c) => {
   const { id } = adminIdParamSchema.parse({ id: c.req.param("id") });
   const { approved } = approveOperatorSchema.parse(await c.req.json());
   const updated = await setOperatorApproved(auth.userId, id, approved);
+  return c.json(updated, 200);
+});
+
+adminRoutes.get("/operators/:id/documents/:docId", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = adminIdParamSchema.parse({ id: c.req.param("id") });
+  const { id: docId } = adminIdParamSchema.parse({ id: c.req.param("docId") });
+  const doc = await getOperatorDocumentBinary(auth.userId, id, docId);
+  const bytes = Buffer.from(doc.file_base64, "base64");
+  const safeName = doc.file_name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${safeName}"`,
+      "Cache-Control": "no-store",
+    },
+  });
+});
+
+adminRoutes.patch("/operators/:id/documents/:docId", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = adminIdParamSchema.parse({ id: c.req.param("id") });
+  const { id: docId } = adminIdParamSchema.parse({ id: c.req.param("docId") });
+  const body = reviewOperatorDocSchema.parse(await c.req.json());
+  const updated = await reviewOperatorDocument(auth.userId, id, docId, body);
   return c.json(updated, 200);
 });
 

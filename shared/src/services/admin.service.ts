@@ -1,9 +1,19 @@
-import { apiFetch } from "../lib/api-client";
+import { apiFetch, getActiveSession } from "../lib/api-client";
 
 export interface AdminMe {
   email: string;
   profile: { full_name: string | null; job_title: string | null } | null;
   isAdmin: boolean;
+}
+
+export interface AdminOperatorDocument {
+  id: string;
+  doc_label: string;
+  file_name: string;
+  size_bytes: number;
+  status: "pending" | "approved" | "rejected";
+  admin_notes?: string | null;
+  created_at: string;
 }
 
 export interface AdminOperator {
@@ -12,9 +22,11 @@ export interface AdminOperator {
   phone: string;
   approved: boolean;
   created_at: string;
+  logo_data_url?: string | null;
   trip_count?: number;
   staff_count?: number;
   rating_avg?: number | null;
+  documents?: AdminOperatorDocument[];
 }
 
 export interface AdminOverview {
@@ -268,6 +280,35 @@ export const adminService = {
 
   getSystemStatus(): Promise<AdminSystemStatus> {
     return apiFetch<AdminSystemStatus>("/admin/system");
+  },
+
+  async fetchOperatorDocumentBlob(operatorId: string, docId: string): Promise<Blob> {
+    const token = getActiveSession()?.accessToken;
+    const base =
+      (import.meta.env["VITE_API_BASE_URL"] as string | undefined)?.replace(/\/+$/, "") || "/api/v1";
+    const res = await fetch(
+      `${base}/admin/operators/${encodeURIComponent(operatorId)}/documents/${encodeURIComponent(docId)}`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: "include",
+      },
+    );
+    if (!res.ok) throw new Error("Could not load PDF document");
+    return res.blob();
+  },
+
+  reviewOperatorDocument(
+    operatorId: string,
+    docId: string,
+    patch: { status: "pending" | "approved" | "rejected"; adminNotes?: string },
+  ): Promise<{ id: string; status: string }> {
+    return apiFetch(
+      `/admin/operators/${encodeURIComponent(operatorId)}/documents/${encodeURIComponent(docId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
   },
 
   runMaintenance(

@@ -43,6 +43,222 @@ function formatDuration(departIso: string, etaIso?: string | null): string {
   return `${h}h ${m}m`;
 }
 
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildTicketPrintHtml(
+  ticket: PrintableTicket,
+  qrDataUrl: string,
+  opts: {
+    seatDisplay: string;
+    isSegmentJourney: boolean;
+    displayOrigin: string;
+    displayDest: string;
+    displayDepart: string;
+    displayEta?: string | null;
+    durationLabel: string;
+  },
+): string {
+  const { seatDisplay, isSegmentJourney, displayOrigin, displayDest, displayDepart, displayEta, durationLabel } = opts;
+  const busMeta = [ticket.operator, ticket.busType, ticket.busName].filter(Boolean).join(" · ");
+  const payText = `${ticket.paymentMethod ? paymentLabel(ticket.paymentMethod) : "Confirmed"} · Paid`;
+  const statusText =
+    ticket.disembarkedAt || ticket.boardingStatus === "disembarked"
+      ? "DISEMBARKED · JOURNEY COMPLETED"
+      : ticket.usedAt
+        ? "BOARDED · KEEP QR FOR DISEMBARK SCAN"
+        : "PAYMENT CONFIRMED · READY TO BOARD";
+
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Boarding Pass ${escapeHtml(ticket.reference)}</title>
+  <style>
+    @page { size: A5 portrait; margin: 7mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: #0f2419;
+      background: #fff;
+    }
+    .pass {
+      border: 2px solid #0f3d28;
+      border-radius: 10px;
+      overflow: hidden;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .hdr {
+      background: #0f3d28;
+      color: #fff;
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+    }
+    .brand { font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase; opacity: 0.9; font-weight: 700; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 26px; font-weight: 800; letter-spacing: 2px; margin-top: 2px; line-height: 1.1; }
+    .op { font-size: 10.5px; text-align: right; opacity: 0.95; }
+    .route {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: #f4f9f6;
+      border-bottom: 1.5px dashed #cbd5e1;
+    }
+    .t { font-size: 20px; font-weight: 800; color: #0f3d28; line-height: 1.1; }
+    .city { font-size: 12px; font-weight: 700; margin-top: 2px; }
+    .sub { font-size: 9.5px; color: #527060; }
+    .mid { flex: 1; text-align: center; }
+    .dur { display: inline-block; background: #e1efe7; border: 1px solid #b8d8c5; border-radius: 99px; padding: 2px 8px; font-size: 9.5px; font-weight: 700; margin-bottom: 3px; }
+    .line { display: flex; align-items: center; }
+    .dot { width: 6px; height: 6px; border-radius: 99px; background: #0f3d28; }
+    .dot.end { background: #fff; border: 1.5px solid #0f3d28; }
+    .dash { flex: 1; border-top: 1.5px dotted #64748b; margin: 0 4px; }
+    .seg-note {
+      background: #f8fafc;
+      border-bottom: 1px solid #e2e8f0;
+      padding: 6px 16px;
+      font-size: 9.5px;
+      color: #475569;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 14px;
+      padding: 10px 16px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .lbl { font-size: 8.5px; letter-spacing: 0.7px; text-transform: uppercase; color: #64748b; font-weight: 700; }
+    .val { font-size: 11.5px; font-weight: 700; color: #0f172a; margin-top: 1px; }
+    .val.paid { color: #047857; }
+    .qr-area {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 12px 16px;
+      border-bottom: 1.5px dashed #cbd5e1;
+    }
+    .qr-area img { width: 126px; height: 126px; border: 1px solid #cbd5e1; border-radius: 6px; padding: 3px; background: #fff; }
+    .qr-copy { font-size: 10px; line-height: 1.4; color: #334155; max-width: 220px; }
+    .qr-badge { display: inline-block; background: #ecfdf5; border: 1px solid #6ee7b7; color: #065f46; font-weight: 800; font-size: 9px; padding: 2px 7px; border-radius: 99px; margin-bottom: 5px; }
+    .elec {
+      text-align: center;
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #0f3d28;
+      background: #f4f9f6;
+      padding: 5px 12px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .terms {
+      padding: 9px 16px 11px;
+      font-size: 8.5px;
+      color: #475569;
+      line-height: 1.45;
+    }
+    .terms strong { color: #0f172a; display: block; font-size: 9px; margin-bottom: 3px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .terms ul { margin: 0; padding-left: 14px; }
+    .terms li { margin-bottom: 2px; }
+    @media print {
+      body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="pass">
+    <div class="hdr">
+      <div>
+        <div class="brand">Trip Agent. · Electronic Boarding Pass</div>
+        <div class="code">${escapeHtml(ticket.reference)}</div>
+      </div>
+      <div class="op">
+        <div style="font-weight:800;font-size:12px;">${escapeHtml(ticket.operator)}</div>
+        <div>${escapeHtml(busMeta)}</div>
+        ${ticket.operatorPhone ? `<div>Support: ${escapeHtml(ticket.operatorPhone)}</div>` : ""}
+      </div>
+    </div>
+
+    <div class="route">
+      <div>
+        <div class="t">${escapeHtml(time(displayDepart))}</div>
+        <div class="city">${escapeHtml(displayOrigin)}</div>
+        <div class="sub">${escapeHtml(day(displayDepart))}</div>
+      </div>
+      <div class="mid">
+        ${durationLabel ? `<div class="dur">${escapeHtml(durationLabel)}</div>` : ""}
+        <div class="line"><span class="dot"></span><span class="dash"></span><span class="dot end"></span></div>
+      </div>
+      <div style="text-align:right;">
+        <div class="t">${escapeHtml(displayEta ? time(displayEta) : "—")}</div>
+        <div class="city">${escapeHtml(displayDest)}</div>
+        <div class="sub">ETA</div>
+      </div>
+    </div>
+
+    ${isSegmentJourney ? `<div class="seg-note"><strong>Segmented Bus</strong> · Full route: ${escapeHtml(ticket.origin)} → ${escapeHtml(ticket.destination)} (${escapeHtml(time(ticket.depart))}${ticket.eta ? ` – ${escapeHtml(time(ticket.eta))}` : ""})</div>` : ""}
+
+    <div class="grid">
+      <div>
+        <div class="lbl">Passenger Name</div>
+        <div class="val">${escapeHtml(ticket.passenger)}</div>
+      </div>
+      <div>
+        <div class="lbl">Seat Number</div>
+        <div class="val">${escapeHtml(seatDisplay)}</div>
+      </div>
+      <div>
+        <div class="lbl">Pick-up Point</div>
+        <div class="val">${escapeHtml(ticket.pickup)}${ticket.pickupTime ? ` · ${escapeHtml(time(ticket.pickupTime))}` : ""}</div>
+      </div>
+      <div>
+        <div class="lbl">Drop-off Point</div>
+        <div class="val">${escapeHtml(ticket.dropoff)}</div>
+      </div>
+      ${ticket.total != null ? `<div><div class="lbl">Total Fare</div><div class="val">${escapeHtml(kwacha(ticket.total))}</div></div>` : ""}
+      <div>
+        <div class="lbl">Payment Status</div>
+        <div class="val paid">${escapeHtml(payText)} ✓</div>
+      </div>
+    </div>
+
+    <div class="qr-area">
+      <img src="${qrDataUrl}" alt="Boarding QR" />
+      <div class="qr-copy">
+        <div class="qr-badge">${escapeHtml(statusText)}</div>
+        <div><strong>Keep this QR code handy.</strong> Present it to the driver or conductor during boarding${isSegmentJourney ? " and again when disembarking at your stop" : ""}.</div>
+        <div style="margin-top:4px;font-size:8.5px;color:#64748b;">Secured with Trip Agent encrypted ticket signature.</div>
+      </div>
+    </div>
+
+    <div class="elec">This is an electronically generated ticket — no physical signature required.</div>
+
+    <div class="terms">
+      <strong>Passenger Terms &amp; Trip Information</strong>
+      <ul>
+        <li>Please arrive at the departure terminal at least <strong>30 minutes</strong> before scheduled departure time.</li>
+        <li>Passengers must adhere to all safety, conduct, and luggage regulations set by <strong>${escapeHtml(ticket.operator)}</strong>.</li>
+        <li>Passengers are responsible for their personal belongings and valuables at all times during the journey.</li>
+        <li>This ticket is valid only for the passenger, date, route, and seat shown above and cannot be altered once issued.</li>
+        <li>For assistance, delays, or lost property enquiries, contact ${escapeHtml(ticket.operator)}${ticket.operatorPhone ? ` on ${escapeHtml(ticket.operatorPhone)}` : ""}.</li>
+      </ul>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
   const [qr, setQr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -207,6 +423,57 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
     }
   }
 
+  function printTicket() {
+    if (!qr) {
+      toast.info("Preparing QR code, please wait a moment.");
+      return;
+    }
+    const html = buildTicketPrintHtml(ticket, qr, {
+      seatDisplay,
+      isSegmentJourney,
+      displayOrigin,
+      displayDest,
+      displayDepart,
+      displayEta,
+      durationLabel,
+    });
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.setAttribute("aria-hidden", "true");
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      document.body.removeChild(iframe);
+      window.print();
+      return;
+    }
+    doc.open();
+    doc.write(html);
+    doc.close();
+    const img = doc.querySelector("img");
+    const trigger = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => {
+          iframe.parentNode?.removeChild(iframe);
+        }, 1200);
+      }
+    };
+    if (img && !img.complete) {
+      img.onload = trigger;
+      img.onerror = trigger;
+    } else {
+      setTimeout(trigger, 120);
+    }
+  }
+
   const busMeta = [ticket.operator, ticket.busType, ticket.busName].filter(Boolean).join(" · ");
 
   return (
@@ -356,8 +623,9 @@ export function DigitalTicket({ ticket }: { ticket: PrintableTicket }) {
           {canPrint && (
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 rounded-xl border bg-background px-4 py-2 text-xs font-semibold hover:bg-accent/10"
+              onClick={printTicket}
+              disabled={!qr}
+              className="inline-flex items-center gap-1.5 rounded-xl border bg-background px-4 py-2 text-xs font-semibold hover:bg-accent/10 disabled:opacity-50"
             >
               <Printer className="size-3.5" />
               Print

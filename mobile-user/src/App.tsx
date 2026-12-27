@@ -437,60 +437,26 @@ function ExploreTab({
           )}
         </div>
 
-        {isEnroute && (
-          <div className="space-y-2 rounded-xl border bg-card p-3 text-xs">
-            <p className="font-bold uppercase text-muted-foreground">Your boarding &amp; drop-off stops</p>
-            <div className="grid grid-cols-2 gap-2">
-              <select
-                value={activePickupSeq}
-                onChange={(e) => {
-                  const nextP = Number(e.target.value);
-                  setPickupSeq(nextP);
-                  if (activeDropoffSeq <= nextP) {
-                    const nextD = orderedStops.find(
-                      (s) => (s.stop_sequence ?? 0) > nextP && (s.allow_dropoff ?? true),
-                    )?.stop_sequence;
-                    setDropoffSeq(nextD ?? maxSeq);
-                  }
-                  setSeats([]);
-                }}
-                className="input"
-              >
-                {pickups.map((p) => (
-                  <option key={p.id} value={p.stop_sequence ?? 1}>
-                    From: #{p.stop_sequence ?? 1} {p.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={activeDropoffSeq}
-                onChange={(e) => {
-                  setDropoffSeq(Number(e.target.value));
-                  setSeats([]);
-                }}
-                className="input"
-              >
-                {drops.map((d) => (
-                  <option key={d.id} value={d.stop_sequence ?? maxSeq}>
-                    To: #{d.stop_sequence ?? maxSeq} {d.name}
-                  </option>
-                ))}
-              </select>
+        <div className="rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3.5 text-center">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            {quoteQ.data?.pickupStopName ?? t.origin} → {quoteQ.data?.dropoffStopName ?? t.destination}
+          </p>
+          <p className="mt-1 font-display text-4xl font-bold tracking-tight text-primary">
+            {seats.length === 0 ? "K 0.00" : kwacha(total)}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {seats.length === 0
+              ? `${activeSeatsLeft} seat${activeSeatsLeft === 1 ? "" : "s"} available · Tap a seat below to see your fare`
+              : `${seats.length} seat${seats.length === 1 ? "" : "s"} selected (${seats.map((n) => formatSeatCode(n, t.seat_config)).join(", ")})`}
+          </p>
+          {isIntermediateBlocked && (
+            <div className="mt-2.5 rounded-lg border border-amber-500/40 bg-amber-50 p-2.5 text-left text-[11px] text-amber-950">
+              <strong>Origin-priority boarding applies:</strong> No seats are currently open from
+              this intermediate stop. Seats open once a passenger books from an earlier stop up to
+              here, or after the bus departs from the starting station.
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              Fare for {quoteQ.data?.pickupStopName ?? t.origin} → {quoteQ.data?.dropoffStopName ?? t.destination}:{" "}
-              <strong>{quoteQ.isFetching ? "Updating…" : kwacha(effectiveBasePrice)}</strong> ·{" "}
-              {activeSeatsLeft} seat{activeSeatsLeft === 1 ? "" : "s"} available
-            </p>
-            {isIntermediateBlocked && (
-              <div className="rounded-lg border border-amber-500/40 bg-amber-50 p-2.5 text-[11px] text-amber-950">
-                <strong>Origin-priority boarding applies:</strong> No seats are currently open from
-                this intermediate stop. Seats open once a passenger books from an earlier stop up to
-                here, or after the bus departs from the starting station.
-              </div>
-            )}
-          </div>
-        )}
+          )}
+        </div>
 
         <div>
           <h2 className="mb-2 text-base font-semibold">Select outbound seats</h2>

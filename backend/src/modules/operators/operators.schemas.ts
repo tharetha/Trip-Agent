@@ -41,9 +41,39 @@ const segmentFareItemSchema = z.object({
   amountZmw: z.number().positive("Segment fare must be positive").max(1000000),
 });
 
+export const operatorDocInputSchema = z.object({
+  docLabel: z.string().trim().min(2, "Document label is required").max(80),
+  fileName: z.string().trim().min(1).max(160),
+  mimeType: z.literal("application/pdf", {
+    errorMap: () => ({ message: "Only PDF documents are allowed" }),
+  }),
+  fileBase64: z.string().min(20).max(7_000_000),
+});
+
 export const registerOperatorSchema = z.object({
   name: z.string().trim().min(2, "Company name is required").max(160),
   phone: z.string().trim().min(6, "Phone number is required").max(40),
+  logoDataUrl: z
+    .string()
+    .trim()
+    .max(3_000_000)
+    .refine(
+      (v) => !v || /^data:image\/(png|jpe?g|webp);base64,/i.test(v),
+      "Logo must be a PNG, JPEG, or WebP image",
+    )
+    .optional(),
+  documents: z.array(operatorDocInputSchema).max(5, "Upload up to 5 PDF documents").optional().default([]),
+});
+
+export const operatorLogoSchema = z.object({
+  logoDataUrl: z
+    .string()
+    .trim()
+    .max(3_000_000)
+    .refine(
+      (v) => /^data:image\/(png|jpe?g|webp);base64,/i.test(v),
+      "Logo must be a PNG, JPEG, or WebP image",
+    ),
 });
 
 export const dashboardQuerySchema = z.object({

@@ -175,9 +175,9 @@ export async function getOperatorProfile(userId: string): Promise<{
 }> {
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     const [memberRows, roleRows] = await Promise.all([
-      tx<(OperatorDto & { staff_role: OperatorStaffRole; is_active: boolean; has_conductors: boolean })[]>`
+      tx<(OperatorDto & { logo_data_url: string | null; staff_role: OperatorStaffRole; is_active: boolean; has_conductors: boolean })[]>`
         SELECT
-          o.id, o.name, o.phone, o.approved, o.created_at,
+          o.id, o.name, o.phone, o.approved, o.created_at, o.logo_data_url,
           m.role::text AS staff_role,
           m.is_active,
           exists (
@@ -203,6 +203,7 @@ export async function getOperatorProfile(userId: string): Promise<{
           phone: first.phone,
           approved: first.approved,
           created_at: first.created_at,
+          ...(first.logo_data_url ? { logo_data_url: first.logo_data_url } : {}),
         }
         : null,
       role: first?.staff_role ?? null,
@@ -230,17 +231,125 @@ async function requireWebPortalRole(
   return { operator: profile.operator, role: profile.role };
 }
 
+function decodeAndValidatePdfBase64(raw: string): { cleanBase64: string; byteLength: number } {
+  const clean = raw.replace(/^data:application\/pdf;base64,/i, "").replace(/\s+/g, "");
+  const buf = Buffer.from(clean, "base64");
+  if (buf.length < 16 || buf.length > 5 * 1024 * 1024) {
+    throw new BadRequestError("Each PDF document must be between 1 KB and 5 MB.");
+  }
+  const header = buf.subarray(0, 5).toString("ascii");
+  if (header !== "%PDF-") {
+    throw new BadRequestError("Uploaded file is not a valid PDF document.");
+  }
+  return { cleanBase64: clean, byteLength: buf.length };
+}
+
 export async function registerOperator(
   userId: string,
-  input: { name: string; phone: string },
+  input: {
+    name: string;
+    phone: string;
+    logoDataUrl?: string;
+    documents?: { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string }[];
+  },
 ): Promise<string> {
+  const docs = input.documents ?? [];
+  if (docs.length > 5) {
+    throw new BadRequestError("You can upload a maximum of 5 legal/business PDF documents.");
+  }
+  const validatedDocs = docs.map((d) => {
+    const { cleanBase64, byteLength } = decodeAndValidatePdfBase64(d.fileBase64);
+    return {
+      docLabel: d.docLabel.trim(),
+      fileName: d.fileName.trim(),
+      fileBase64: cleanBase64,
+      sizeBytes: byteLength,
+    };
+  });
+
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     const rows = await tx<{ id: string }[]>`
       SELECT public.register_operator(${input.name}, ${input.phone}) AS id
     `;
     const id = rows[0]?.id;
     if (!id) throw new Error("Failed to register operator");
+
+    if (input.logoDataUrl) {
+      await tx`
+        UPDATE public.operators SET logo_data_url = ${input.logoDataUrl} WHERE id = ${id}::uuid
+      `;
+    }
+
+    for (const d of validatedDocs) {
+      await tx`
+        INSERT INTO public.operator_documents (
+          operator_id, doc_label, file_name, mime_type, size_bytes, file_base64
+        )
+        VALUES (
+          ${id}::uuid, ${d.docLabel}, ${d.fileName}, 'application/pdf', ${d.sizeBytes}, ${d.fileBase64}
+        )
+      `;
+    }
     return id;
+  });
+}
+
+export async function listOwnOperatorDocuments(userId: string) {
+  const profile = await getOperatorProfile(userId);
+  if (!profile.operator) throw new NotFoundError("Operator registration not found");
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    return tx`
+      SELECT id, doc_label, file_name, mime_type, size_bytes, status, admin_notes, reviewed_at, created_at
+      FROM public.operator_documents
+      WHERE operator_id = ${profile.operator!.id}::uuid
+      ORDER BY created_at DESC
+    `;
+  });
+}
+
+export async function addOwnOperatorDocument(
+  userId: string,
+  doc: { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string },
+) {
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  const { cleanBase64, byteLength } = decodeAndValidatePdfBase64(doc.fileBase64);
+
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    const cntRows = await tx<{ cnt: number }[]>`
+      SELECT count(*)::int AS cnt FROM public.operator_documents WHERE operator_id = ${operator.id}::uuid
+    `;
+    if ((cntRows[0]?.cnt ?? 0) >= 5) {
+      throw new BadRequestError("Maximum of 5 verification documents reached. Remove one before uploading another.");
+    }
+    const rows = await tx<{ id: string }[]>`
+      INSERT INTO public.operator_documents (
+        operator_id, doc_label, file_name, mime_type, size_bytes, file_base64
+      )
+      VALUES (
+        ${operator.id}::uuid, ${doc.docLabel.trim()}, ${doc.fileName.trim()}, 'application/pdf', ${byteLength}, ${cleanBase64}
+      )
+      RETURNING id
+    `;
+    return { id: rows[0]!.id };
+  });
+}
+
+export async function deleteOwnOperatorDocument(userId: string, docId: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    await tx`
+      DELETE FROM public.operator_documents
+      WHERE id = ${docId}::uuid AND operator_id = ${operator.id}::uuid
+    `;
+    return { ok: true as const };
+  });
+}
+
+export async function updateOwnOperatorLogo(userId: string, logoDataUrl: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    await tx`UPDATE public.operators SET logo_data_url = ${logoDataUrl} WHERE id = ${operator.id}::uuid`;
+    return { ok: true as const };
   });
 }
 

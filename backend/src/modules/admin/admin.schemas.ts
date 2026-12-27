@@ -8,6 +8,11 @@ export const approveOperatorSchema = z.object({
   approved: z.boolean(),
 });
 
+export const reviewOperatorDocSchema = z.object({
+  status: z.enum(["pending", "approved", "rejected"]),
+  adminNotes: z.string().trim().max(400).optional(),
+});
+
 export const updateAdminRecordSchema = z
   .object({
     status: z.enum(["new", "contacted", "confirmed", "completed", "cancelled"]).optional(),

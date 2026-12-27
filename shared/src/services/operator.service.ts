@@ -11,10 +11,21 @@ export interface OperatorProfile {
     phone: string;
     approved: boolean;
     created_at: string;
+    logo_data_url?: string | null;
   } | null;
   role: OperatorStaffRole | null;
   hasConductors: boolean;
   isAdmin: boolean;
+}
+
+export interface OperatorDocMeta {
+  id: string;
+  doc_label: string;
+  file_name: string;
+  size_bytes: number;
+  status: "pending" | "approved" | "rejected";
+  admin_notes?: string | null;
+  created_at: string;
 }
 
 export interface OperatorTrip {
@@ -485,10 +496,45 @@ export const operatorService = {
     return apiFetch<OperatorProfile>("/operator/me");
   },
 
-  register(input: { name: string; phone: string }): Promise<{ id: string }> {
+  register(input: {
+    name: string;
+    phone: string;
+    logoDataUrl?: string;
+    documents?: { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string }[];
+  }): Promise<{ id: string }> {
     return apiFetch<{ id: string }>("/operator/register", {
       method: "POST",
       body: JSON.stringify(input),
+    });
+  },
+
+  async listDocuments(): Promise<OperatorDocMeta[]> {
+    const data = await apiFetch<{ documents: OperatorDocMeta[] }>("/operator/documents");
+    return data.documents;
+  },
+
+  uploadDocument(input: {
+    docLabel: string;
+    fileName: string;
+    mimeType: "application/pdf";
+    fileBase64: string;
+  }): Promise<{ id: string }> {
+    return apiFetch<{ id: string }>("/operator/documents", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  deleteDocument(id: string): Promise<{ ok: true }> {
+    return apiFetch<{ ok: true }>(`/operator/documents/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+  },
+
+  updateLogo(logoDataUrl: string): Promise<{ ok: true }> {
+    return apiFetch<{ ok: true }>("/operator/logo", {
+      method: "PATCH",
+      body: JSON.stringify({ logoDataUrl }),
     });
   },
 
