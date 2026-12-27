@@ -270,6 +270,7 @@ function ExploreTab({
   const [pickupSeq, setPickupSeq] = useState<number | undefined>(undefined);
   const [dropoffSeq, setDropoffSeq] = useState<number | undefined>(undefined);
   const [selectedSegmentPrice, setSelectedSegmentPrice] = useState<number | null>(null);
+  const [selectedSegmentLabel, setSelectedSegmentLabel] = useState<{ origin: string; destination: string } | null>(null);
   const [seatBios, setSeatBios] = useState<Record<number, PassengerBioValue>>({});
   const [method, setMethod] = useState("airtel");
   const [busy, setBusy] = useState(false);
@@ -410,6 +411,7 @@ function ExploreTab({
             setPickupSeq(undefined);
             setDropoffSeq(undefined);
             setSelectedSegmentPrice(null);
+            setSelectedSegmentLabel(null);
           }}
           className="text-xs font-semibold text-primary underline"
         >
@@ -439,7 +441,8 @@ function ExploreTab({
 
         <div className="rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3.5 text-center">
           <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-            {quoteQ.data?.pickupStopName ?? t.origin} → {quoteQ.data?.dropoffStopName ?? t.destination}
+            {selectedSegmentLabel?.origin ?? quoteQ.data?.pickupStopName ?? t.origin} →{" "}
+            {selectedSegmentLabel?.destination ?? quoteQ.data?.dropoffStopName ?? t.destination}
           </p>
           <p className="mt-1 font-display text-4xl font-bold tracking-tight text-primary">
             {seats.length === 0 ? "K 0.00" : kwacha(total)}
@@ -942,6 +945,10 @@ function ExploreTab({
                   setPickupSeq(t.matched_pickup_seq);
                   setDropoffSeq(t.matched_dropoff_seq);
                   setSelectedSegmentPrice(t.segment_price ?? t.price);
+                  setSelectedSegmentLabel({
+                    origin: t.matched_pickup_name || t.origin,
+                    destination: t.matched_dropoff_name || t.destination,
+                  });
                   setSeats([]);
                   setSeatBios({});
                   onSelectTrip(t.id, pairedReturnId || null);
@@ -1038,7 +1045,27 @@ function MyTripsTab({
           ← Back to My Trips
         </button>
 
-        {t.payment_status === "paid" && t.status !== "cancelled" ? (
+        {t.status === "cancelled" ? (
+          <div className="overflow-hidden rounded-2xl border border-destructive/40 bg-card shadow-sm">
+            <div className="bg-destructive p-4 text-destructive-foreground">
+              <p className="text-[11px] font-bold uppercase tracking-wider opacity-90">Cancelled Booking</p>
+              <p className="font-display text-3xl tracking-widest">{t.ticket_code}</p>
+              <p className="mt-1 text-xs opacity-90">
+                {t.operator_name} · {t.bus_type}
+              </p>
+            </div>
+            <div className="space-y-2 p-4 text-xs">
+              <p className="font-bold text-destructive">
+                This ticket has been cancelled and is no longer valid for boarding or live tracking.
+              </p>
+              <p className="text-muted-foreground">
+                {t.pickup && t.dropoff ? `${t.pickup} → ${t.dropoff}` : `${t.origin} → ${t.destination}`} ·{" "}
+                {day(t.depart_at)} {time(t.depart_at)} · Seats{" "}
+                {t.seat_codes?.join(", ") || t.seat_numbers.join(", ")}
+              </p>
+            </div>
+          </div>
+        ) : t.payment_status === "paid" ? (
           t.booking?.passenger_tickets.map((pt) => (
             <DigitalTicket
               key={pt.id}
@@ -1122,7 +1149,7 @@ function MyTripsTab({
             </button>
           )}
 
-        {t.booking?.trips && <TripTracking trip={t.booking.trips} />}
+        {t.status !== "cancelled" && t.booking?.trips && <TripTracking trip={t.booking.trips} />}
       </section>
     );
   }
@@ -1168,72 +1195,94 @@ function MyTripsTab({
           </button>
         </div>
       ) : (
-        list.map((b) => (
-          <article key={b.id} className="rounded-2xl border bg-card p-4 space-y-2">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1 font-semibold">
-                <BusFront className="size-3.5" /> {b.trips.operators?.name}
-              </span>
-              <span>{b.payment_status}</span>
-            </div>
-            <p className="font-bold">
-              {b.trips.origin} → {b.trips.destination}
-            </p>
-            <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-              <CalendarDays className="size-3.5" /> {day(b.trips.depart_at)}{" "}
-              {time(b.trips.depart_at)}
-            </p>
-            <p className="text-xs">
-              Seats <strong>{b.seat_codes?.join(", ") || b.seat_numbers.join(", ")}</strong> · Ref{" "}
-              <strong>{b.ticket_code}</strong> · {kwacha(b.total)}
-            </p>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => onSelectCode(b.ticket_code)}
-                className="inline-flex items-center gap-1 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground"
-              >
-                <MapPin className="size-3.5" /> Ticket & Live Track
-              </button>
-              {groupTab === "upcoming" &&
-                b.status === "booked" &&
-                b.trips.live_status !== "departed" &&
-                b.trips.live_status !== "arrived" && (
+        list.map((b) => {
+          const isCancelled = b.status === "cancelled" || b.trips.status === "cancelled";
+          const routeOrigin = b.pickup?.name || b.trips.origin;
+          const routeDest = b.dropoff?.name || b.trips.destination;
+          return (
+            <article
+              key={b.id}
+              className={`rounded-2xl border bg-card p-4 space-y-2 ${
+                isCancelled ? "border-destructive/40 bg-destructive/5" : ""
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1 font-semibold">
+                  <BusFront className="size-3.5" /> {b.trips.operators?.name}
+                </span>
+                {isCancelled ? (
+                  <span className="rounded-full bg-destructive px-2.5 py-0.5 text-[10px] font-bold uppercase text-destructive-foreground">
+                    Cancelled
+                  </span>
+                ) : (
+                  <span>{b.payment_status}</span>
+                )}
+              </div>
+              <p className="font-bold">
+                {routeOrigin} → {routeDest}
+              </p>
+              <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                <CalendarDays className="size-3.5" /> {day(b.trips.depart_at)}{" "}
+                {time(b.trips.depart_at)}
+              </p>
+              <p className="text-xs">
+                Seats <strong>{b.seat_codes?.join(", ") || b.seat_numbers.join(", ")}</strong> · Ref{" "}
+                <strong>{b.ticket_code}</strong> · {kwacha(b.total)}
+              </p>
+              {isCancelled ? (
+                <p className="rounded-lg bg-destructive/10 px-3 py-1.5 text-[11px] font-semibold text-destructive">
+                  Cancelled · Seats released (read-only)
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (!window.confirm(`Cancel booking ${b.ticket_code}? Your seats will be released.`)) {
-                        return;
-                      }
-                      try {
-                        await bookingsService.cancelBooking(b.id);
-                        toast.success("Booking cancelled and seats released.");
-                        qc.invalidateQueries({ queryKey: ["user-my-trips"] });
-                      } catch (err) {
-                        toast.error(err instanceof Error ? err.message : "Could not cancel booking");
-                      }
-                    }}
-                    className="inline-flex items-center gap-1 rounded-xl border border-destructive/40 px-3 py-2 text-xs font-semibold text-destructive"
+                    onClick={() => onSelectCode(b.ticket_code)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground"
                   >
-                    Cancel Trip
+                    <MapPin className="size-3.5" /> Ticket &amp; Live Track
                   </button>
-                )}
-              {groupTab === "completed" && !b.my_rating && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await bookingsService.rateBooking(b.id, { rating: 5, comment: "" });
-                    toast.success("Thanks for rating 5★!");
-                    qc.invalidateQueries({ queryKey: ["user-my-trips"] });
-                  }}
-                  className="inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold"
-                >
-                  <Star className="size-3.5" /> Rate 5★
-                </button>
+                  {groupTab === "upcoming" &&
+                    b.status === "booked" &&
+                    b.trips.live_status !== "departed" &&
+                    b.trips.live_status !== "arrived" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Cancel booking ${b.ticket_code}? Your seats will be released.`)) {
+                            return;
+                          }
+                          try {
+                            await bookingsService.cancelBooking(b.id);
+                            toast.success("Booking cancelled and seats released.");
+                            qc.invalidateQueries({ queryKey: ["user-my-trips"] });
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "Could not cancel booking");
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-destructive/40 px-3 py-2 text-xs font-semibold text-destructive"
+                      >
+                        Cancel Trip
+                      </button>
+                    )}
+                  {groupTab === "completed" && !b.my_rating && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await bookingsService.rateBooking(b.id, { rating: 5, comment: "" });
+                        toast.success("Thanks for rating 5★!");
+                        qc.invalidateQueries({ queryKey: ["user-my-trips"] });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold"
+                    >
+                      <Star className="size-3.5" /> Rate 5★
+                    </button>
+                  )}
+                </div>
               )}
-            </div>
-          </article>
-        ))
+            </article>
+          );
+        })
       )}
     </section>
   );

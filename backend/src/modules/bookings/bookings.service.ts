@@ -412,16 +412,20 @@ export async function getTicketDetails(
       };
     }
 
+    const isCancelled = ticket.status === "cancelled";
+
     const [passengerTickets, updates] = await Promise.all([
-      tx<NonNullable<TicketDetailsDto["booking"]>["passenger_tickets"]>`
-        SELECT id, booking_id, trip_id, seat_no, seat_code, passenger_name, passenger_phone,
-               verification_token, issued_at, used_at, used_by,
-               pickup_stop_sequence, dropoff_stop_sequence, boarding_status,
-               boarded_at, disembarked_at
-        FROM public.passenger_tickets
-        WHERE booking_id = ${bookingRow.id}
-        ORDER BY seat_no ASC
-      `,
+      isCancelled
+        ? Promise.resolve([] as NonNullable<TicketDetailsDto["booking"]>["passenger_tickets"])
+        : tx<NonNullable<TicketDetailsDto["booking"]>["passenger_tickets"]>`
+            SELECT id, booking_id, trip_id, seat_no, seat_code, passenger_name, passenger_phone,
+                   verification_token, issued_at, used_at, used_by,
+                   pickup_stop_sequence, dropoff_stop_sequence, boarding_status,
+                   boarded_at, disembarked_at
+            FROM public.passenger_tickets
+            WHERE booking_id = ${bookingRow.id}
+            ORDER BY seat_no ASC
+          `,
       tx<TicketDetailsDto["updates"]>`
         SELECT id, kind, message, created_at
         FROM public.booking_activity
@@ -439,19 +443,20 @@ export async function getTicketDetails(
       pickup_stop_sequence: bookingRow.pickup_stop_sequence ?? null,
       dropoff_stop_sequence: bookingRow.dropoff_stop_sequence ?? null,
       seat_codes: bookingRow.seat_codes ?? [],
-      hold_expires_at: bookingRow.hold_expires_at ?? null,
+      hold_expires_at: isCancelled ? null : (bookingRow.hold_expires_at ?? null),
       total: Number(ticket.total),
       booking: {
         id: bookingRow.id,
         trip_id: bookingRow.trip_id,
         seat_codes: bookingRow.seat_codes ?? [],
-        hold_expires_at: bookingRow.hold_expires_at ?? null,
+        hold_expires_at: isCancelled ? null : (bookingRow.hold_expires_at ?? null),
         passenger_tickets: passengerTickets.map((pt) => ({
           ...pt,
           // Seal raw bearer token into AES-256-GCM + Ed25519 opaque QR payload
           verification_token: sealQrToken(pt.verification_token),
         })),
-        trips: bookingRow.trips,
+        // Never expose live GPS telemetry for cancelled tickets
+        trips: isCancelled ? null : bookingRow.trips,
       },
       updates,
     };

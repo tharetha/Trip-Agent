@@ -1097,7 +1097,18 @@ export async function updateOperatorBooking(
   await requireWebPortalRole(userId, ["owner", "dispatcher"]);
 
   const updated = await withDbContext({ role: "authenticated", userId }, async (tx) => {
-    const rows = await tx<{ id: string; trip_id: string }[]>`
+    const rows = await tx<{ id: string; trip_id: string; status: string }[]>`
+      SELECT id, trip_id, status FROM public.bus_bookings WHERE id = ${bookingId}::uuid LIMIT 1
+    `;
+    const existing = rows[0];
+    if (!existing) {
+      throw new NotFoundError("Booking not found or not authorized");
+    }
+    if (existing.status === "cancelled") {
+      throw new BadRequestError("This booking is cancelled and read-only. Create a new booking instead.");
+    }
+
+    const updatedRows = await tx<{ id: string; trip_id: string }[]>`
       UPDATE public.bus_bookings
       SET
         status = COALESCE(${patch.status ?? null}, status),
@@ -1106,10 +1117,10 @@ export async function updateOperatorBooking(
       RETURNING id, trip_id
     `;
 
-    if (!rows[0]) {
+    if (!updatedRows[0]) {
       throw new NotFoundError("Booking not found or not authorized");
     }
-    return rows[0];
+    return updatedRows[0];
   });
 
   await invalidateTripCaches(updated.trip_id);
@@ -2580,8 +2591,9 @@ export async function confirmCashBookingPortal(userId: string, bookingId: string
       ticket_code: string;
       payment_method: string;
       payment_status: string;
+      status: string;
     }[]>`
-      SELECT b.id, b.trip_id, b.ticket_code, b.payment_method, b.payment_status
+      SELECT b.id, b.trip_id, b.ticket_code, b.payment_method, b.payment_status, b.status
       FROM public.bus_bookings b
       JOIN public.trips t ON t.id = b.trip_id
       WHERE b.id = ${bookingId}::uuid AND t.operator_id = ${operator.id}::uuid
@@ -2589,6 +2601,11 @@ export async function confirmCashBookingPortal(userId: string, bookingId: string
     `;
     const b = rows[0];
     if (!b) throw new NotFoundError("Booking not found");
+    if (b.status === "cancelled") {
+      throw new BadRequestError(
+        `Booking ${b.ticket_code} was cancelled and its seat(s) were released. Payment cannot be confirmed and no QR ticket can be issued.`,
+      );
+    }
     const alreadyPaid = b.payment_status === "paid";
 
     if (!alreadyPaid) {

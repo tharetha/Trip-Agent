@@ -1331,12 +1331,14 @@ function DispatcherCashPayView() {
             </div>
             <span
               className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                booking.payment_status === "paid"
-                  ? "bg-emerald-100 text-emerald-800"
-                  : "bg-amber-100 text-amber-800"
+                booking.status === "cancelled"
+                  ? "bg-destructive text-destructive-foreground"
+                  : booking.payment_status === "paid"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-amber-100 text-amber-800"
               }`}
             >
-              {booking.payment_status}
+              {booking.status === "cancelled" ? "CANCELLED" : booking.payment_status}
             </span>
           </div>
 
@@ -1362,7 +1364,12 @@ function DispatcherCashPayView() {
             </p>
           </div>
 
-          {booking.payment_status === "paid" ? (
+          {booking.status === "cancelled" ? (
+            <p className="rounded-xl border border-destructive/40 bg-destructive/10 p-3 text-center font-bold text-destructive">
+              CANCELLED — Passenger cancelled this booking and seat(s) were released. Payment
+              cannot be confirmed and no QR ticket can be issued.
+            </p>
+          ) : booking.payment_status === "paid" ? (
             <div className="space-y-2">
               <p className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-50 p-3 font-bold text-emerald-800">
                 <CheckCircle2 className="size-4" /> Paid — QR ticket ready for crew scanning
@@ -1418,6 +1425,7 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
 
   const [selectedTripId, setSelectedTripId] = useState("");
   const [selectedSegmentPrice, setSelectedSegmentPrice] = useState<number | null>(null);
+  const [selectedSegmentLabel, setSelectedSegmentLabel] = useState<{ origin: string; destination: string } | null>(null);
   const [pickupSeq, setPickupSeq] = useState<number | undefined>(undefined);
   const [dropoffSeq, setDropoffSeq] = useState<number | undefined>(undefined);
   const [seats, setSeats] = useState<number[]>([]);
@@ -1478,7 +1486,17 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
   const quoteQ = useQuery({
     queryKey: ["booth-trip-quote", selectedTripId, pickupSeq ?? 0, dropoffSeq ?? 0],
     enabled: Boolean(selectedTripId && detailQ.data?.trip),
-    queryFn: () => tripsService.getQuote(selectedTripId, pickupSeq, dropoffSeq),
+    queryFn: () => {
+      const stops = [...(detailQ.data?.stops ?? [])].sort(
+        (a, b) => (a.stop_sequence ?? 999) - (b.stop_sequence ?? 999),
+      );
+      const isEn = detailQ.data?.trip?.service_mode === "enroute_segmented" && stops.length >= 2;
+      const minS = stops[0]?.stop_sequence ?? 1;
+      const maxS = stops[stops.length - 1]?.stop_sequence ?? 2;
+      const pS = isEn ? (pickupSeq ?? minS) : minS;
+      const dS = isEn ? Math.max(pS + 1, dropoffSeq ?? maxS) : maxS;
+      return tripsService.getQuote(selectedTripId, pS, dS);
+    },
   });
 
   const t = detailQ.data?.trip;
@@ -1855,6 +1873,10 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
                       onClick={() => {
                         setSelectedTripId(tr.id);
                         setSelectedSegmentPrice(tr.segment_price ?? tr.price);
+                        setSelectedSegmentLabel({
+                          origin: tr.matched_pickup_name || tr.origin,
+                          destination: tr.matched_dropoff_name || tr.destination,
+                        });
                         setPickupSeq(tr.matched_pickup_seq);
                         setDropoffSeq(tr.matched_dropoff_seq);
                         setSeats([]);
@@ -1934,7 +1956,8 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
               )}
               <div className="rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3.5 text-center">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  {quoteQ.data?.pickupStopName ?? t.origin} → {quoteQ.data?.dropoffStopName ?? t.destination}
+                  {selectedSegmentLabel?.origin ?? quoteQ.data?.pickupStopName ?? t.origin} →{" "}
+                  {selectedSegmentLabel?.destination ?? quoteQ.data?.dropoffStopName ?? t.destination}
                 </p>
                 <p className="mt-1 font-display text-4xl font-bold tracking-tight text-primary">
                   {seats.length === 0 ? "K 0.00" : kwacha(total)}

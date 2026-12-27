@@ -1084,79 +1084,97 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
       {tab === "bookings" && (
         <div className="mt-6 space-y-3">
           {all.length === 0 && <p className="text-muted-foreground">No bookings yet.</p>}
-          {all.map((b) => (
-            <article
-              key={b.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4"
-            >
-              <div>
-                <p className="font-semibold">
-                  {b.passenger_name} ·{" "}
-                  <a href={`tel:${b.phone}`} className="underline">
-                    {b.phone}
-                  </a>{" "}
-                  <span
-                    className={`ml-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                      b.booking_channel === "dispatcher_booth"
-                        ? "bg-primary/10 text-primary"
-                        : "bg-secondary text-muted-foreground"
-                    }`}
-                  >
-                    {b.booking_channel === "dispatcher_booth" ? "Dispatcher Booth" : "Online"}
-                  </span>
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  {b.trips.origin} → {b.trips.destination} · {day(b.trips.depart_at)}{" "}
-                  {time(b.trips.depart_at)} ·{" "}
-                  {b.seat_codes?.length ? b.seat_codes.join(", ") : `${b.seats} seat(s)`} ·{" "}
-                  {kwacha(b.total)}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Ticket {b.ticket_code} · {paymentLabel(b.payment_method)}
-                  {b.payment_ref ? ` · Ref ${b.payment_ref}` : ""} · {b.pickup?.name ?? "—"} →{" "}
-                  {b.dropoff?.name ?? "—"}
-                  {b.hold_expires_at && b.payment_status === "pending" && b.status === "booked"
-                    ? ` · Hold expires ${time(b.hold_expires_at)}`
-                    : ""}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {b.payment_method === "cash" &&
-                b.payment_status === "pending" &&
-                role === "owner" &&
-                dispatchers.length > 0 ? (
-                  <span
-                    className="rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
-                    title="Cash at boarding payments are verified directly by your Dispatcher in the Crew App"
-                  >
-                    Cash · Dispatcher confirms
-                  </span>
-                ) : (
-                  <select
-                    aria-label="Payment"
-                    value={b.payment_status}
-                    onChange={(e) => updBooking(b.id, { payment_status: e.target.value })}
-                    className="rounded-xl border bg-background px-3 py-2 text-sm"
-                  >
-                    <option value="pending">Payment pending</option>
-                    <option value="paid">Paid</option>
-                    <option value="refunded">Refunded</option>
-                  </select>
-                )}
-                <select
-                  aria-label="Booking status"
-                  value={b.status}
-                  onChange={(e) => updBooking(b.id, { status: e.target.value })}
-                  className="rounded-xl border bg-background px-3 py-2 text-sm"
-                >
-                  <option value="booked">Booked</option>
-                  {b.status === "boarded" && <option value="boarded">Boarded</option>}
-                  <option value="no_show">No-show</option>
-                  <option value="cancelled">Cancelled</option>
-                </select>
-              </div>
-            </article>
-          ))}
+          {all.map((b) => {
+            const isCancelled = b.status === "cancelled";
+            return (
+              <article
+                key={b.id}
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4 ${
+                  isCancelled ? "border-destructive/40 bg-destructive/5" : ""
+                }`}
+              >
+                <div>
+                  <p className="font-semibold">
+                    {b.passenger_name} ·{" "}
+                    <a href={`tel:${b.phone}`} className="underline">
+                      {b.phone}
+                    </a>{" "}
+                    <span
+                      className={`ml-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                        b.booking_channel === "dispatcher_booth"
+                          ? "bg-primary/10 text-primary"
+                          : "bg-secondary text-muted-foreground"
+                      }`}
+                    >
+                      {b.booking_channel === "dispatcher_booth" ? "Dispatcher Booth" : "Online"}
+                    </span>
+                    {isCancelled && (
+                      <span className="ml-1 inline-flex rounded-full bg-destructive px-2 py-0.5 text-[10px] font-bold uppercase text-destructive-foreground">
+                        Cancelled
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    {b.trips.origin} → {b.trips.destination} · {day(b.trips.depart_at)}{" "}
+                    {time(b.trips.depart_at)} ·{" "}
+                    {b.seat_codes?.length ? b.seat_codes.join(", ") : `${b.seats} seat(s)`} ·{" "}
+                    {kwacha(b.total)}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Ticket {b.ticket_code} · {paymentLabel(b.payment_method)}
+                    {b.payment_ref ? ` · Ref ${b.payment_ref}` : ""} · {b.pickup?.name ?? "—"} →{" "}
+                    {b.dropoff?.name ?? "—"}
+                    {b.hold_expires_at && b.payment_status === "pending" && b.status === "booked"
+                      ? ` · Hold expires ${time(b.hold_expires_at)}`
+                      : ""}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isCancelled ? (
+                    <span className="rounded-xl border border-destructive/40 bg-white px-3 py-2 text-xs font-bold text-destructive">
+                      Cancelled · Seats released (read-only)
+                    </span>
+                  ) : (
+                    <>
+                      {b.payment_method === "cash" &&
+                      b.payment_status === "pending" &&
+                      role === "owner" &&
+                      dispatchers.length > 0 ? (
+                        <span
+                          className="rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
+                          title="Cash at boarding payments are verified directly by your Dispatcher in the Crew App"
+                        >
+                          Cash · Dispatcher confirms
+                        </span>
+                      ) : (
+                        <select
+                          aria-label="Payment"
+                          value={b.payment_status}
+                          onChange={(e) => updBooking(b.id, { payment_status: e.target.value })}
+                          className="rounded-xl border bg-background px-3 py-2 text-sm"
+                        >
+                          <option value="pending">Payment pending</option>
+                          <option value="paid">Paid</option>
+                          <option value="refunded">Refunded</option>
+                        </select>
+                      )}
+                      <select
+                        aria-label="Booking status"
+                        value={b.status}
+                        onChange={(e) => updBooking(b.id, { status: e.target.value })}
+                        className="rounded-xl border bg-background px-3 py-2 text-sm"
+                      >
+                        <option value="booked">Booked</option>
+                        {b.status === "boarded" && <option value="boarded">Boarded</option>}
+                        <option value="no_show">No-show</option>
+                        <option value="cancelled">Cancelled</option>
+                      </select>
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          })}
         </div>
       )}
     </>

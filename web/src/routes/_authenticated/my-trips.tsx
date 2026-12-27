@@ -222,8 +222,15 @@ function TravellerMyTrips() {
             </Button>
           </div>
         ) : (
-          list.map((b) => (
-            <article key={b.id} className="overflow-hidden rounded-lg border bg-card">
+          list.map((b) => {
+            const isCancelled = b.status === "cancelled" || b.trips.status === "cancelled";
+            return (
+            <article
+              key={b.id}
+              className={`overflow-hidden rounded-lg border bg-card ${
+                isCancelled ? "border-destructive/40" : ""
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-secondary px-5 py-3">
                 <span className="flex items-center gap-2 text-sm font-semibold">
                   <BusFront className="size-4" />
@@ -234,15 +241,21 @@ function TravellerMyTrips() {
                     </span>
                   )}
                 </span>
-                <span className="text-xs font-semibold">
-                  {b.payment_status === "paid"
-                    ? "Payment confirmed"
-                    : b.payment_status === "refunded"
-                      ? "Marked refunded"
-                      : b.hold_expires_at
-                        ? `Pending · Hold until ${time(b.hold_expires_at)}`
-                        : "Payment pending"}
-                </span>
+                {isCancelled ? (
+                  <span className="rounded-full bg-destructive px-2.5 py-0.5 text-[10px] font-bold uppercase text-destructive-foreground">
+                    Cancelled
+                  </span>
+                ) : (
+                  <span className="text-xs font-semibold">
+                    {b.payment_status === "paid"
+                      ? "Payment confirmed"
+                      : b.payment_status === "refunded"
+                        ? "Marked refunded"
+                        : b.hold_expires_at
+                          ? `Pending · Hold until ${time(b.hold_expires_at)}`
+                          : "Payment pending"}
+                  </span>
+                )}
               </div>
               <div className="grid gap-5 p-5 md:grid-cols-[1fr_auto]">
                 <div>
@@ -289,22 +302,28 @@ function TravellerMyTrips() {
 
                 <div className="flex flex-wrap items-center gap-2 md:flex-col md:items-end">
                   <strong>{kwacha(b.total)}</strong>
-                  <Button asChild>
-                    <Link to="/ticket/$code" params={{ code: b.ticket_code }}>
-                      View ticket <ArrowRight className="size-4" />
-                    </Link>
-                  </Button>
-                  {tab === "upcoming" && (
+                  {isCancelled ? (
+                    <span className="rounded-lg bg-destructive/10 px-3 py-1.5 text-xs font-semibold text-destructive">
+                      Cancelled · Seats released
+                    </span>
+                  ) : (
                     <>
-                      <Button asChild variant="outline">
-                        <Link
-                          to="/ticket/$code"
-                          params={{ code: b.ticket_code }}
-                          search={{ tracking: true }}
-                        >
-                          <MapPin className="size-4" /> Track bus
+                      <Button asChild>
+                        <Link to="/ticket/$code" params={{ code: b.ticket_code }}>
+                          View ticket <ArrowRight className="size-4" />
                         </Link>
                       </Button>
+                      {tab === "upcoming" && (
+                        <>
+                          <Button asChild variant="outline">
+                            <Link
+                              to="/ticket/$code"
+                              params={{ code: b.ticket_code }}
+                              search={{ tracking: true }}
+                            >
+                              <MapPin className="size-4" /> Track bus
+                            </Link>
+                          </Button>
                       {b.status === "booked" &&
                         b.trips.live_status !== "departed" &&
                         b.trips.live_status !== "arrived" && (
@@ -328,12 +347,15 @@ function TravellerMyTrips() {
                             Cancel booking
                           </Button>
                         )}
+                        </>
+                      )}
                     </>
                   )}
                 </div>
               </div>
             </article>
-          ))
+            );
+          })
         )}
       </div>
 
