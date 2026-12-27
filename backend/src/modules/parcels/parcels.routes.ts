@@ -12,21 +12,26 @@ import {
   publicOtpRequestSchema,
   publicOtpVerifySchema,
   resolveParcelExceptionSchema,
+  updateParcelSchema,
 } from "./parcels.schemas.js";
 import {
   completeParcelPickupDispatcher,
   confirmParcelArrivalDispatcher,
   createParcelExceptionStaff,
   createParcelStaff,
+  getMyNotifications,
   getMyParcels,
   getOperatorParcelFinance,
   getPublicParcelTracking,
   getStaffParcelByCode,
   listStaffParcels,
+  markAllNotificationsRead,
+  markNotificationRead,
   reportPublicParcelIssue,
   requestPublicParcelOtp,
   resolveParcelExceptionStaff,
   scanLoadParcelCrew,
+  updateParcelStaff,
   verifyPublicParcelOtp,
 } from "./parcels.service.js";
 
@@ -75,6 +80,25 @@ parcelsRoutes.get("/mine", async (c) => {
   return c.json({ parcels }, 200);
 });
 
+parcelsRoutes.get("/notifications", async (c) => {
+  const auth = getRequiredAuth(c);
+  const notifications = await getMyNotifications(auth.userId);
+  return c.json({ notifications }, 200);
+});
+
+parcelsRoutes.post("/notifications/read-all", async (c) => {
+  const auth = getRequiredAuth(c);
+  const res = await markAllNotificationsRead(auth.userId);
+  return c.json(res, 200);
+});
+
+parcelsRoutes.post("/notifications/:id/read", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = parcelIdParamSchema.parse({ id: c.req.param("id") });
+  const res = await markNotificationRead(auth.userId, id);
+  return c.json(res, 200);
+});
+
 parcelsRoutes.get("/finance/summary", async (c) => {
   const auth = getRequiredAuth(c);
   const finance = await getOperatorParcelFinance(auth.userId);
@@ -104,6 +128,14 @@ parcelsRoutes.get("/:code", async (c) => {
   const auth = getRequiredAuth(c);
   const { code } = parcelCodeParamSchema.parse({ code: c.req.param("code") });
   const res = await getStaffParcelByCode(auth.userId, code);
+  return c.json(res, 200);
+});
+
+parcelsRoutes.patch("/:code", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { code } = parcelCodeParamSchema.parse({ code: c.req.param("code") });
+  const body = updateParcelSchema.parse(await c.req.json());
+  const res = await updateParcelStaff(auth.userId, code, body);
   return c.json(res, 200);
 });
 

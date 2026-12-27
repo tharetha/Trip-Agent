@@ -491,7 +491,8 @@ operatorsRoutes.post("/messages/:id/escalate", async (c) => {
 
 operatorsRoutes.get("/bookings/booth-history", async (c) => {
   const auth = getRequiredAuth(c);
-  const data = await getBoothBookingHistoryPortal(auth.userId);
+  const dateParam = c.req.query("date") || undefined;
+  const data = await getBoothBookingHistoryPortal(auth.userId, dateParam);
   return c.json(data, 200);
 });
 

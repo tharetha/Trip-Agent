@@ -7,11 +7,13 @@ import {
   Bell,
   BusFront,
   CheckCircle2,
+  Eye,
   History,
   LogOut,
   MessageSquare,
   Navigation,
   Package,
+  Pencil,
   Phone,
   Play,
   Printer,
@@ -50,8 +52,10 @@ import {
   type BoothTicketReceipt,
 } from "@shared/services/operator.service";
 import {
+  parcelRecordToInvoice,
   parcelsService,
   type CreatedParcelInvoice,
+  type OfflineOtpVerifier,
   type ParcelRecord,
 } from "@shared/services/parcels.service";
 import { tripsService } from "@shared/services/trips.service";
@@ -1400,6 +1404,7 @@ function DispatcherCashPayView() {
 function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
   const qc = useQueryClient();
   const [subTab, setSubTab] = useState<"new" | "history">("new");
+  const [historyScope, setHistoryScope] = useState<"today" | "all">("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [date, setDate] = useState("");
@@ -1635,31 +1640,59 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
 
       {subTab === "history" ? (
         <div className="space-y-3 text-xs">
-          {historyQ.data?.todaySummary && (
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl border bg-card p-3">
-                <p className="text-[10px] font-semibold uppercase text-muted-foreground">
-                  Cash in hand (today)
-                </p>
-                <p className="mt-0.5 text-lg font-bold text-primary">
-                  {kwacha(historyQ.data.todaySummary.cashCollected)}
-                </p>
-              </div>
-              <div className="rounded-xl border bg-card p-3">
-                <p className="text-[10px] font-semibold uppercase text-muted-foreground">
-                  Total booth sales ({historyQ.data.todaySummary.count})
-                </p>
-                <p className="mt-0.5 text-lg font-bold">
-                  {kwacha(historyQ.data.todaySummary.totalSales)}
-                </p>
-                {historyQ.data.todaySummary.pendingCash > 0 && (
-                  <p className="text-[10px] text-amber-700">
-                    Pending cash: {kwacha(historyQ.data.todaySummary.pendingCash)}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setHistoryScope("all")}
+              className={`flex-1 rounded-xl border py-1.5 font-semibold ${
+                historyScope === "all" ? "border-primary bg-primary/10 text-primary" : "bg-card"
+              }`}
+            >
+              All History ({historyQ.data?.allTimeSummary?.count ?? historyQ.data?.entries.length ?? 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryScope("today")}
+              className={`flex-1 rounded-xl border py-1.5 font-semibold ${
+                historyScope === "today" ? "border-primary bg-primary/10 text-primary" : "bg-card"
+              }`}
+            >
+              Today ({historyQ.data?.todaySummary?.count ?? 0})
+            </button>
+          </div>
+
+          {(() => {
+            const summary =
+              historyScope === "today"
+                ? historyQ.data?.todaySummary
+                : (historyQ.data?.allTimeSummary ?? historyQ.data?.todaySummary);
+            if (!summary) return null;
+            return (
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl border bg-card p-3">
+                  <p className="text-[10px] font-semibold uppercase text-muted-foreground">
+                    Cash in hand ({historyScope === "today" ? "today" : "all"})
                   </p>
-                )}
+                  <p className="mt-0.5 text-lg font-bold text-primary">
+                    {kwacha(summary.cashCollected)}
+                  </p>
+                </div>
+                <div className="rounded-xl border bg-card p-3">
+                  <p className="text-[10px] font-semibold uppercase text-muted-foreground">
+                    Total booth sales ({summary.count})
+                  </p>
+                  <p className="mt-0.5 text-lg font-bold">
+                    {kwacha(summary.totalSales)}
+                  </p>
+                  {summary.pendingCash > 0 && (
+                    <p className="text-[10px] text-amber-700">
+                      Pending cash: {kwacha(summary.pendingCash)}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {historyQ.isLoading && (
             <p className="rounded-xl border bg-card p-4 text-muted-foreground">
@@ -2216,14 +2249,98 @@ function CrewParcelLoadCard({ trips }: { trips: DriverTrip[] }) {
   );
 }
 
+const OTP_CACHE_KEY = "tripagent:parcel-otp-verifiers";
+const PICKUP_QUEUE_KEY = "tripagent:parcel-pickup-sync-queue";
+
+function readOtpCache(): Record<string, OfflineOtpVerifier> {
+  try {
+    return JSON.parse(localStorage.getItem(OTP_CACHE_KEY) || "{}") as Record<string, OfflineOtpVerifier>;
+  } catch {
+    return {};
+  }
+}
+
+function saveOtpVerifier(v: OfflineOtpVerifier) {
+  const map = readOtpCache();
+  map[v.trackingCode.toUpperCase()] = v;
+  try {
+    localStorage.setItem(OTP_CACHE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+function clearOtpVerifier(code: string) {
+  const map = readOtpCache();
+  delete map[code.toUpperCase()];
+  try {
+    localStorage.setItem(OTP_CACHE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+async function verifyOtpLocally(code: string, otp: string): Promise<boolean> {
+  const rec = readOtpCache()[code.toUpperCase()];
+  if (!rec) return false;
+  if (new Date(rec.expiresAt).getTime() < Date.now()) {
+    clearOtpVerifier(code);
+    return false;
+  }
+  const buf = new TextEncoder().encode(`${rec.salt}:${rec.trackingCode.toUpperCase()}:${otp}`);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return hex === rec.verifierHash;
+}
+
+function enqueueOfflinePickup(code: string, otp: string) {
+  try {
+    const q = JSON.parse(localStorage.getItem(PICKUP_QUEUE_KEY) || "[]") as { code: string; otp: string }[];
+    q.push({ code: code.toUpperCase(), otp });
+    localStorage.setItem(PICKUP_QUEUE_KEY, JSON.stringify(q));
+  } catch {}
+}
+
 function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
   const qc = useQueryClient();
   const [subTab, setSubTab] = useState<"queue" | "book">("queue");
   const [filter, setFilter] = useState<string>("");
   const [invoice, setInvoice] = useState<CreatedParcelInvoice | null>(null);
+  const [editingCode, setEditingCode] = useState<string | null>(null);
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [busyCode, setBusyCode] = useState<string | null>(null);
   const [lookupCode, setLookupCode] = useState("");
+  const [verifiedBanner, setVerifiedBanner] = useState<{ code: string; offline: boolean } | null>(null);
+
+  // Auto-flush offline verified pickups when back online
+  useEffect(() => {
+    const flush = async () => {
+      let queue: { code: string; otp: string }[] = [];
+      try {
+        queue = JSON.parse(localStorage.getItem(PICKUP_QUEUE_KEY) || "[]");
+      } catch {
+        return;
+      }
+      if (!queue.length || !navigator.onLine) return;
+      const remaining: { code: string; otp: string }[] = [];
+      for (const item of queue) {
+        try {
+          await parcelsService.completePickup(item.code, { pickupOtp: item.otp, paymentMethod: "cash" });
+          clearOtpVerifier(item.code);
+        } catch {
+          remaining.push(item);
+        }
+      }
+      try {
+        localStorage.setItem(PICKUP_QUEUE_KEY, JSON.stringify(remaining));
+      } catch {}
+      if (remaining.length < queue.length) {
+        qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+        toast.success(`Synced ${queue.length - remaining.length} offline parcel handover(s).`);
+      }
+    };
+    flush();
+    window.addEventListener("online", flush);
+    return () => window.removeEventListener("online", flush);
+  }, [qc]);
 
   // Booking form state
   const [tripId, setTripId] = useState("");
@@ -2287,6 +2404,39 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
   const isBackwardRoute =
     Boolean(selectedTrip) && isSegmentedTrip && tripStopsOrdered.length >= 2 && destSeq <= originSeq;
 
+  function resetParcelForm() {
+    setEditingCode(null);
+    setSenderName("");
+    setSenderPhone("");
+    setSenderEmail("");
+    setReceiverName("");
+    setReceiverPhone("");
+    setReceiverEmail("");
+    setDescription("");
+  }
+
+  function startEditParcel(p: ParcelRecord) {
+    setEditingCode(p.tracking_code);
+    setInvoice(null);
+    setTripId(p.trip_id || "");
+    setOriginTerminal(p.origin_terminal);
+    setDestinationTerminal(p.destination_terminal);
+    setOriginSeq(1);
+    setDestSeq(2);
+    setSenderName(p.sender_name);
+    setSenderPhone(p.sender_phone);
+    setSenderEmail(p.sender_email || "");
+    setReceiverName(p.receiver_name);
+    setReceiverPhone(p.receiver_phone);
+    setReceiverEmail(p.receiver_email || "");
+    setWeightKg(String(p.weight_kg));
+    setFeeAmount(String(p.fee_amount));
+    setDescription(p.description || "");
+    setPaymentModel(p.payment_model);
+    setPaymentMethod(p.payment_method === "mobile_money" ? "mobile_money" : "cash");
+    setSubTab("book");
+  }
+
   async function submitParcel(e: React.FormEvent) {
     e.preventDefault();
     if (!tripId || !selectedTrip) {
@@ -2301,7 +2451,7 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
     }
     setCreating(true);
     try {
-      const created = await parcelsService.create({
+      const payload = {
         tripId,
         senderName: senderName.trim(),
         senderPhone: senderPhone.trim(),
@@ -2318,19 +2468,22 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
         paymentModel,
         codAmount: paymentModel === "receiver_pays" ? Number(feeAmount) || 0 : null,
         paymentMethod,
-      });
-      setInvoice(created);
-      setSenderName("");
-      setSenderPhone("");
-      setSenderEmail("");
-      setReceiverName("");
-      setReceiverPhone("");
-      setReceiverEmail("");
-      setDescription("");
-      qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
-      toast.success(`Parcel ${created.trackingCode} registered! Print invoice label.`);
+      };
+      if (editingCode) {
+        const updated = await parcelsService.update(editingCode, payload);
+        setInvoice(parcelRecordToInvoice(updated.parcel));
+        resetParcelForm();
+        qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+        toast.success(`Parcel ${updated.parcel.tracking_code} updated!`);
+      } else {
+        const created = await parcelsService.create(payload);
+        setInvoice(created);
+        resetParcelForm();
+        qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+        toast.success(`Parcel ${created.trackingCode} registered! Print invoice label.`);
+      }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Could not register parcel");
+      toast.error(err instanceof Error ? err.message : "Could not save parcel");
     } finally {
       setCreating(false);
     }
@@ -2340,10 +2493,11 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
     setBusyCode(p.tracking_code);
     try {
       const res = await parcelsService.confirmArrival(p.tracking_code);
+      if (res.offlineVerifier) {
+        saveOtpVerifier(res.offlineVerifier);
+      }
       toast.success(
-        res.devPickupOtp
-          ? `Ready for pickup! Dev OTP: ${res.devPickupOtp}`
-          : `Ready for pickup — 6-digit Pickup OTP sent to receiver!`,
+        `Arrival confirmed! Pickup OTP sent to receiver (${res.otpSentToEmail ? "in-app + email" : "in-app / SMS queue"}).`,
       );
       qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
     } catch (err) {
@@ -2362,11 +2516,24 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
     setBusyCode(p.tracking_code);
     try {
       await parcelsService.completePickup(p.tracking_code, { pickupOtp: otp, paymentMethod: "cash" });
-      toast.success(`Parcel ${p.tracking_code} released to receiver!`);
+      clearOtpVerifier(p.tracking_code);
       setOtpInputs((prev) => ({ ...prev, [p.tracking_code]: "" }));
+      setVerifiedBanner({ code: p.tracking_code, offline: false });
       qc.invalidateQueries({ queryKey: ["dispatcher-parcels"] });
+      setTimeout(() => setVerifiedBanner(null), 3500);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invalid pickup OTP");
+      const isNetworkDrop =
+        !navigator.onLine || (err instanceof TypeError) || !(err instanceof Error && "status" in err);
+      if (isNetworkDrop && (await verifyOtpLocally(p.tracking_code, otp))) {
+        clearOtpVerifier(p.tracking_code);
+        enqueueOfflinePickup(p.tracking_code, otp);
+        setOtpInputs((prev) => ({ ...prev, [p.tracking_code]: "" }));
+        setVerifiedBanner({ code: p.tracking_code, offline: true });
+        toast.success(`Verified offline! Will sync ${p.tracking_code} once connection returns.`);
+        setTimeout(() => setVerifiedBanner(null), 3500);
+      } else {
+        toast.error(err instanceof Error ? err.message : "Invalid pickup OTP");
+      }
     } finally {
       setBusyCode(null);
     }
@@ -2411,6 +2578,7 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
           onClick={() => {
             setSubTab("queue");
             setInvoice(null);
+            resetParcelForm();
           }}
           className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
             subTab === "queue" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
@@ -2420,14 +2588,33 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
         </button>
         <button
           type="button"
-          onClick={() => setSubTab("book")}
+          onClick={() => {
+            resetParcelForm();
+            setInvoice(null);
+            setSubTab("book");
+          }}
           className={`flex-1 rounded-xl border px-3 py-2 text-xs font-bold ${
             subTab === "book" ? "border-primary bg-primary text-primary-foreground" : "bg-card"
           }`}
         >
-          + Book Parcel
+          {editingCode ? `Editing ${editingCode}` : "+ Book Parcel"}
         </button>
       </div>
+
+      {verifiedBanner && (
+        <div className="flex items-center gap-3 rounded-2xl border border-emerald-400 bg-emerald-50 p-4 text-emerald-900 shadow-sm">
+          <CheckCircle2 className="size-8 shrink-0 animate-bounce text-emerald-600" />
+          <div>
+            <p className="text-sm font-extrabold">OTP Verified &amp; Parcel Released</p>
+            <p className="text-xs">
+              {verifiedBanner.code}
+              {verifiedBanner.offline
+                ? " — verified offline; queued to sync automatically."
+                : " — closed & picked up."}
+            </p>
+          </div>
+        </div>
+      )}
 
       {subTab === "book" ? (
         invoice ? (
@@ -2713,7 +2900,11 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
               disabled={creating || isBackwardRoute}
               className="w-full rounded-xl bg-primary py-3 text-sm font-bold text-primary-foreground disabled:opacity-50"
             >
-              {creating ? "Generating label…" : "Register Parcel & Print QR Label"}
+              {creating
+                ? "Saving…"
+                : editingCode
+                  ? `Save Changes (${editingCode})`
+                  : "Register Parcel & Print QR Label"}
             </button>
           </form>
         )
@@ -2770,6 +2961,7 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     To: {p.receiver_name} ({p.receiver_phone})
+                    {p.description ? ` · ${p.description}` : ""}
                   </p>
                   <p className="text-[11px] text-muted-foreground">
                     {p.payment_model === "sender_pays"
@@ -2785,6 +2977,27 @@ function DispatcherParcelsView({ operatorId }: { operatorId: string }) {
               </div>
 
               <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInvoice(parcelRecordToInvoice(p));
+                    setSubTab("book");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-primary/40 bg-primary/5 px-2.5 py-1.5 font-semibold text-primary"
+                >
+                  <Eye className="size-3.5" /> View / Print
+                </button>
+
+                {p.status === "created" && (
+                  <button
+                    type="button"
+                    onClick={() => startEditParcel(p)}
+                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-semibold"
+                  >
+                    <Pencil className="size-3.5" /> Edit
+                  </button>
+                )}
+
                 {(p.status === "arrived" || p.status === "in_transit" || p.status === "loaded") && (
                   <button
                     type="button"

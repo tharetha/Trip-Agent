@@ -22,6 +22,28 @@ export const createParcelSchema = z.object({
   notes: z.string().trim().max(500).optional().default(""),
 });
 
+export const updateParcelSchema = z.object({
+  tripId: z.string().uuid("Select a valid bus trip").optional(),
+  senderName: z.string().trim().min(2).max(160).optional(),
+  senderPhone: z.string().trim().min(6).max(40).optional(),
+  senderEmail: z.string().trim().email().max(255).optional().or(z.literal("")),
+  receiverName: z.string().trim().min(2).max(160).optional(),
+  receiverPhone: z.string().trim().min(6).max(40).optional(),
+  receiverEmail: z.string().trim().email().max(255).optional().or(z.literal("")),
+  originTerminal: z.string().trim().min(1).max(160).optional(),
+  destinationTerminal: z.string().trim().min(1).max(160).optional(),
+  originStopSequence: z.coerce.number().int().positive().optional(),
+  destinationStopSequence: z.coerce.number().int().positive().optional(),
+  weightKg: z.coerce.number().positive().max(500).optional(),
+  dimensions: z.string().trim().max(80).optional(),
+  description: z.string().trim().max(300).optional(),
+  feeAmount: z.coerce.number().min(0).max(100000).optional(),
+  paymentModel: z.enum(["sender_pays", "receiver_pays"]).optional(),
+  codAmount: z.coerce.number().min(0).max(100000).nullable().optional(),
+  paymentMethod: z.enum(["cash", "mobile_money", "card"]).optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+
 export const parcelCodeParamSchema = z.object({
   code: z.string().trim().min(4).max(40),
 });

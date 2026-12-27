@@ -2609,8 +2609,9 @@ export async function createBoothBookingPortal(
   return res;
 }
 
-export async function getBoothBookingHistoryPortal(userId: string) {
+export async function getBoothBookingHistoryPortal(userId: string, dateFilter?: string) {
   const { operator, role } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const validDate = dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter) ? dateFilter : null;
 
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     const rows = await tx<{
@@ -2661,7 +2662,12 @@ export async function getBoothBookingHistoryPortal(userId: string) {
         t.live_status,
         p.name AS pickup_name,
         d.name AS dropoff_name,
-        (to_char(b.created_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') = to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD')) AS is_today,
+        (
+          to_char(coalesce(b.payment_confirmed_at, b.created_at) AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') =
+            coalesce(${validDate}::text, to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD'))
+          OR to_char(b.created_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') =
+            coalesce(${validDate}::text, to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD'))
+        ) AS is_today,
         (t.eta_at < now()) AS is_past,
         (SELECT count(*)::int FROM public.passenger_tickets pt WHERE pt.booking_id = b.id) AS qr_count
       FROM public.bus_bookings b
@@ -2672,7 +2678,7 @@ export async function getBoothBookingHistoryPortal(userId: string) {
         AND b.booking_channel = 'dispatcher_booth'
         AND (${role} = 'owner' OR b.booked_by_user_id = ${userId}::uuid)
       ORDER BY b.created_at DESC
-      LIMIT 100
+      LIMIT 150
     `;
 
     let todayCount = 0;
@@ -2680,15 +2686,31 @@ export async function getBoothBookingHistoryPortal(userId: string) {
     let todayMobileMoney = 0;
     let todayPendingAmount = 0;
 
+    let allCount = 0;
+    let allCashCollected = 0;
+    let allMobileMoney = 0;
+    let allPendingAmount = 0;
+
     const entries = rows.map((r) => {
       const total = Number(r.total);
-      if (r.is_today && r.status !== "cancelled") {
-        todayCount += 1;
+      const isCash = r.payment_method.toLowerCase().includes("cash");
+      if (r.status !== "cancelled") {
+        allCount += 1;
         if (r.payment_status === "paid") {
-          if (r.payment_method === "cash") todayCashCollected += total;
-          else todayMobileMoney += total;
+          if (isCash) allCashCollected += total;
+          else allMobileMoney += total;
         } else if (r.payment_status === "pending") {
-          todayPendingAmount += total;
+          allPendingAmount += total;
+        }
+
+        if (r.is_today) {
+          todayCount += 1;
+          if (r.payment_status === "paid") {
+            if (isCash) todayCashCollected += total;
+            else todayMobileMoney += total;
+          } else if (r.payment_status === "pending") {
+            todayPendingAmount += total;
+          }
         }
       }
       return { ...r, total };
@@ -2702,6 +2724,13 @@ export async function getBoothBookingHistoryPortal(userId: string) {
         digitalCollected: Number(todayMobileMoney.toFixed(2)),
         pendingCash: Number(todayPendingAmount.toFixed(2)),
         totalSales: Number((todayCashCollected + todayMobileMoney).toFixed(2)),
+      },
+      allTimeSummary: {
+        count: allCount,
+        cashCollected: Number(allCashCollected.toFixed(2)),
+        digitalCollected: Number(allMobileMoney.toFixed(2)),
+        pendingCash: Number(allPendingAmount.toFixed(2)),
+        totalSales: Number((allCashCollected + allMobileMoney).toFixed(2)),
       },
     };
   });

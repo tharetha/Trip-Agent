@@ -368,15 +368,18 @@ export interface BoothHistoryEntry {
   is_past: boolean;
 }
 
+export interface BoothHistorySummary {
+  count: number;
+  cashCollected: number;
+  digitalCollected: number;
+  pendingCash: number;
+  totalSales: number;
+}
+
 export interface BoothHistoryPayload {
   entries: BoothHistoryEntry[];
-  todaySummary: {
-    count: number;
-    cashCollected: number;
-    digitalCollected: number;
-    pendingCash: number;
-    totalSales: number;
-  };
+  todaySummary: BoothHistorySummary;
+  allTimeSummary?: BoothHistorySummary;
 }
 
 export interface OperatorAlertMessage {

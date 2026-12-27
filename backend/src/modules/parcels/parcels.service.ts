@@ -1,4 +1,4 @@
-import { createHash, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { getEnv } from "../../config/env.js";
 import { withDbContext } from "../../db/client.js";
@@ -16,6 +16,12 @@ function getSecretBytes() {
 function hashOtp(code: string): string {
   return createHash("sha256")
     .update(`tripagent-parcel-otp:${getEnv().JWT_SECRET}:${code}`, "utf8")
+    .digest("hex");
+}
+
+function hashOfflineOtp(salt: string, trackingCode: string, otp: string): string {
+  return createHash("sha256")
+    .update(`${salt}:${trackingCode.trim().toUpperCase()}:${otp}`, "utf8")
     .digest("hex");
 }
 
@@ -53,12 +59,42 @@ async function notifyParcelEvent(params: {
   receiverEmail: string | null;
   subject: string;
   message: string;
+  kind?: string;
+  meta?: Record<string, unknown>;
 }) {
   await withDbContext({ role: "service_role" }, async (tx) => {
     await tx`
       INSERT INTO public.parcel_notifications (parcel_id, channel, recipient_phone, message, status)
       VALUES (${params.parcelId}::uuid, 'sms', ${params.receiverPhone}, ${params.message}, 'queued')
     `;
+
+    // Push in-app notification for registered users matching receiver phone or email
+    const normEmail = params.receiverEmail?.toLowerCase() ?? "";
+    const matchedUsers = await tx<{ id: string }[]>`
+      SELECT id FROM auth.users
+      WHERE (phone IS NOT NULL AND phone <> '' AND phone = ${params.receiverPhone})
+         OR (${normEmail} <> '' AND email IS NOT NULL AND lower(email) = ${normEmail})
+    `;
+    const metaJson = JSON.stringify({
+      trackingCode: params.trackingCode,
+      ...(params.meta ?? {}),
+    });
+    for (const u of matchedUsers) {
+      await tx`
+        INSERT INTO public.user_notifications (
+          user_id, recipient_phone, recipient_email, kind, title, body, meta
+        )
+        VALUES (
+          ${u.id}::uuid,
+          ${params.receiverPhone},
+          ${params.receiverEmail},
+          ${params.kind ?? "parcel_update"},
+          ${params.subject.replace(/^\[Trip Agent\]\s*/i, "")},
+          ${params.message},
+          ${metaJson}::text::jsonb
+        )
+      `;
+    }
 
     if (params.receiverEmail) {
       let emailStatus: "sent" | "queued" | "failed" = "queued";
@@ -92,11 +128,17 @@ async function generateAndStorePickupOtp(params: {
 }) {
   const otp = String(randomInt(100000, 1000000));
   const otpHash = hashOtp(otp);
+  const salt = randomBytes(16).toString("hex");
+  const offlineHash = hashOfflineOtp(salt, params.trackingCode, otp);
+  const expiresAt = new Date(Date.now() + 72 * 3600_000).toISOString();
+
   await withDbContext({ role: "service_role" }, async (tx) => {
     await tx`
       UPDATE public.parcels
       SET pickup_otp_hash = ${otpHash},
-          pickup_otp_expires_at = now() + interval '72 hours',
+          pickup_otp_salt = ${salt},
+          pickup_otp_offline_hash = ${offlineHash},
+          pickup_otp_expires_at = ${expiresAt}::timestamptz,
           pickup_otp_sent_at = now(),
           updated_at = now()
       WHERE id = ${params.parcelId}::uuid
@@ -108,10 +150,19 @@ async function generateAndStorePickupOtp(params: {
     trackingCode: params.trackingCode,
     receiverPhone: params.receiverPhone,
     receiverEmail: params.receiverEmail,
+    kind: "parcel_pickup_otp",
     subject: `[Trip Agent] Parcel ${params.trackingCode} ready for pickup`,
-    message: `Your parcel ${params.trackingCode} has arrived and is ready for pickup at ${params.destinationTerminal}. Present pickup OTP ${otp} to the Dispatcher to verify ownership and collect your parcel.`,
+    message: `Your parcel ${params.trackingCode} has arrived and is ready for pickup at ${params.destinationTerminal}. Give pickup OTP ${otp} to the Dispatcher to verify ownership and collect your parcel. (Do not share with anyone else.)`,
+    meta: { otp, terminal: params.destinationTerminal },
   });
-  return otp;
+
+  // Return ONLY the salted one-way verifier hash (never plaintext OTP!) for offline dispatcher check
+  return {
+    trackingCode: params.trackingCode,
+    salt,
+    verifierHash: offlineHash,
+    expiresAt,
+  };
 }
 
 export async function cascadeTripStatusToParcels(
@@ -253,11 +304,12 @@ export async function createParcelStaff(
       origin: string;
       destination: string;
       depart_at: string;
+      eta_at: string;
       bus_name: string | null;
       bus_type: string;
       service_mode: string;
     }[]>`
-      SELECT id, operator_id, origin, destination, depart_at, bus_name, bus_type, service_mode
+      SELECT id, operator_id, origin, destination, depart_at, eta_at, bus_name, bus_type, service_mode
       FROM public.trips
       WHERE id = ${input.tripId}::uuid AND operator_id = ${profile.operator!.id}::uuid
       LIMIT 1
@@ -417,15 +469,203 @@ export async function createParcelStaff(
     feeAmount: input.feeAmount,
     paymentModel: input.paymentModel,
     senderName: input.senderName,
+    senderPhone,
+    senderEmail,
     receiverName: input.receiverName,
     receiverPhone,
     receiverEmail,
     originTerminal: created.resolvedOrigin,
     destinationTerminal: created.resolvedDestination,
     weightKg: input.weightKg,
+    dimensions: input.dimensions || null,
+    description: input.description || null,
+    notes: input.notes || null,
     trip: created.trip,
     createdAt: created.createdAt,
   };
+}
+
+export async function updateParcelStaff(
+  userId: string,
+  code: string,
+  input: {
+    tripId?: string;
+    senderName?: string;
+    senderPhone?: string;
+    senderEmail?: string;
+    receiverName?: string;
+    receiverPhone?: string;
+    receiverEmail?: string;
+    originTerminal?: string;
+    destinationTerminal?: string;
+    originStopSequence?: number;
+    destinationStopSequence?: number;
+    weightKg?: number;
+    dimensions?: string;
+    description?: string;
+    feeAmount?: number;
+    paymentModel?: "sender_pays" | "receiver_pays";
+    codAmount?: number | null;
+    paymentMethod?: "cash" | "mobile_money" | "card";
+    notes?: string;
+  },
+) {
+  const profile = await getOperatorProfile(userId);
+  if (!profile.operator || !profile.role || !["owner", "dispatcher"].includes(profile.role)) {
+    throw new ForbiddenError("Only Dispatchers or Owners can edit parcels");
+  }
+  const normalized = normalizeCode(code);
+
+  const updatedId = await withDbContext({ role: "service_role" }, async (tx) => {
+    const pRows = await tx<{
+      id: string;
+      status: string;
+      tracking_code: string;
+      origin_terminal: string;
+      destination_terminal: string;
+      origin_stop_sequence: number | null;
+      destination_stop_sequence: number | null;
+      payment_model: "sender_pays" | "receiver_pays";
+      fee_amount: string | number;
+      trip_id: string | null;
+    }[]>`
+      SELECT
+        p.id, p.status, p.tracking_code, p.origin_terminal, p.destination_terminal,
+        p.origin_stop_sequence, p.destination_stop_sequence,
+        p.payment_model, p.fee_amount,
+        (SELECT pb.trip_id FROM public.parcel_trip_bindings pb WHERE pb.parcel_id = p.id AND pb.active = true ORDER BY pb.created_at DESC LIMIT 1) AS trip_id
+      FROM public.parcels p
+      WHERE p.operator_id = ${profile.operator!.id}::uuid
+        AND upper(p.tracking_code) = ${normalized}
+      LIMIT 1
+    `;
+    const existing = pRows[0];
+    if (!existing) throw new NotFoundError(`Parcel ${normalized} not found`);
+    if (existing.status !== "created") {
+      throw new BadRequestError(
+        `Cannot edit parcel ${existing.tracking_code} after it has been loaded/scanned (current status: ${existing.status.replace(/_/g, " ")}).`,
+      );
+    }
+
+    const nextTripId = input.tripId ?? existing.trip_id;
+    let nextOrigin = input.originTerminal ?? existing.origin_terminal;
+    let nextDest = input.destinationTerminal ?? existing.destination_terminal;
+    let nextOriginSeq = input.originStopSequence ?? existing.origin_stop_sequence;
+    let nextDestSeq = input.destinationStopSequence ?? existing.destination_stop_sequence;
+
+    if (nextTripId) {
+      const tripRows = await tx<{ id: string; origin: string; destination: string; service_mode: string }[]>`
+        SELECT id, origin, destination, service_mode FROM public.trips
+        WHERE id = ${nextTripId}::uuid AND operator_id = ${profile.operator!.id}::uuid
+        LIMIT 1
+      `;
+      const trip = tripRows[0];
+      if (!trip) throw new NotFoundError("Selected bus trip not found for your operator");
+
+      if (trip.service_mode !== "enroute_segmented") {
+        nextOrigin = trip.origin;
+        nextDest = trip.destination;
+        nextOriginSeq = null;
+        nextDestSeq = null;
+      } else {
+        const stopRows = await tx<{ name: string; stop_sequence: number }[]>`
+          SELECT name, coalesce(stop_sequence, 0) AS stop_sequence
+          FROM public.trip_stops
+          WHERE trip_id = ${trip.id}::uuid
+          ORDER BY coalesce(stop_sequence, 999) ASC, stop_time ASC NULLS LAST
+        `;
+        const ordered: { name: string; seq: number }[] = [];
+        const pushUnique = (name: string, seq: number) => {
+          const clean = name.trim();
+          if (!clean) return;
+          if (!ordered.some((s) => s.name.toLowerCase() === clean.toLowerCase())) {
+            ordered.push({ name: clean, seq });
+          }
+        };
+        for (const s of stopRows) pushUnique(s.name, s.stop_sequence > 0 ? s.stop_sequence : ordered.length + 1);
+        if (!ordered.some((s) => s.name.toLowerCase() === trip.origin.trim().toLowerCase())) {
+          ordered.unshift({ name: trip.origin.trim(), seq: 0 });
+        }
+        if (!ordered.some((s) => s.name.toLowerCase() === trip.destination.trim().toLowerCase())) {
+          ordered.push({ name: trip.destination.trim(), seq: ordered.length + 1 });
+        }
+        const byIdx = ordered.map((s, idx) => ({ name: s.name, seq: idx + 1, rawSeq: s.seq }));
+        const oMatch =
+          (nextOriginSeq ? byIdx.find((s) => s.rawSeq === nextOriginSeq || s.seq === nextOriginSeq) : undefined) ??
+          byIdx.find((s) => s.name.toLowerCase() === nextOrigin.trim().toLowerCase());
+        const dMatch =
+          (nextDestSeq ? byIdx.find((s) => s.rawSeq === nextDestSeq || s.seq === nextDestSeq) : undefined) ??
+          byIdx.find((s) => s.name.toLowerCase() === nextDest.trim().toLowerCase());
+        if (!oMatch || !dMatch) {
+          throw new BadRequestError("Select valid scheduled stops for this segmented trip.");
+        }
+        if (dMatch.seq <= oMatch.seq) {
+          throw new BadRequestError(
+            `Backward trip error: ${dMatch.name} cannot come before ${oMatch.name} on ${trip.origin} → ${trip.destination}.`,
+            "BACKWARD_PARCEL_ROUTE",
+          );
+        }
+        nextOrigin = oMatch.name;
+        nextDest = dMatch.name;
+        nextOriginSeq = oMatch.seq;
+        nextDestSeq = dMatch.seq;
+      }
+
+      if (input.tripId && input.tripId !== existing.trip_id) {
+        await tx`UPDATE public.parcel_trip_bindings SET active = false WHERE parcel_id = ${existing.id}::uuid`;
+        await tx`
+          INSERT INTO public.parcel_trip_bindings (parcel_id, trip_id)
+          VALUES (${existing.id}::uuid, ${input.tripId}::uuid)
+        `;
+      }
+    }
+
+    const nextFee = input.feeAmount ?? Number(existing.fee_amount);
+    const nextModel = input.paymentModel ?? existing.payment_model;
+    const isSenderPaid = nextModel === "sender_pays";
+    const nextCod = isSenderPaid ? null : (input.codAmount ?? nextFee);
+
+    await tx`
+      UPDATE public.parcels
+      SET
+        sender_name = coalesce(${input.senderName ?? null}, sender_name),
+        sender_phone = coalesce(${input.senderPhone ? normalizePhone(input.senderPhone) : null}, sender_phone),
+        sender_email = CASE WHEN ${input.senderEmail !== undefined} THEN ${input.senderEmail?.trim().toLowerCase() || null} ELSE sender_email END,
+        receiver_name = coalesce(${input.receiverName ?? null}, receiver_name),
+        receiver_phone = coalesce(${input.receiverPhone ? normalizePhone(input.receiverPhone) : null}, receiver_phone),
+        receiver_email = CASE WHEN ${input.receiverEmail !== undefined} THEN ${input.receiverEmail?.trim().toLowerCase() || null} ELSE receiver_email END,
+        origin_terminal = ${nextOrigin},
+        destination_terminal = ${nextDest},
+        origin_stop_sequence = ${nextOriginSeq},
+        destination_stop_sequence = ${nextDestSeq},
+        weight_kg = coalesce(${input.weightKg ?? null}::numeric, weight_kg),
+        dimensions = CASE WHEN ${input.dimensions !== undefined} THEN ${input.dimensions?.trim() || null} ELSE dimensions END,
+        description = CASE WHEN ${input.description !== undefined} THEN ${input.description?.trim() || null} ELSE description END,
+        fee_amount = ${nextFee},
+        payment_model = ${nextModel},
+        cod_amount = ${nextCod},
+        payment_status = CASE WHEN ${isSenderPaid} THEN 'collected' ELSE 'unpaid' END,
+        payment_method = CASE WHEN ${isSenderPaid} THEN coalesce(${input.paymentMethod ?? null}, payment_method, 'cash') ELSE NULL END,
+        notes = CASE WHEN ${input.notes !== undefined} THEN ${input.notes?.trim() || null} ELSE notes END,
+        updated_at = now()
+      WHERE id = ${existing.id}::uuid
+    `;
+
+    await tx`
+      INSERT INTO public.parcel_tracking_events (
+        parcel_id, event_type, terminal_name, description, actor_id, actor_role
+      )
+      VALUES (
+        ${existing.id}::uuid, 'created', ${nextOrigin},
+        'Parcel details updated by Dispatcher before loading',
+        ${userId}::uuid, ${profile.role!}
+      )
+    `;
+
+    return existing.id;
+  });
+
+  return fetchParcelDetailById(updatedId);
 }
 
 export async function listStaffParcels(
@@ -660,7 +900,7 @@ export async function confirmParcelArrivalDispatcher(userId: string, code: strin
     return p;
   });
 
-  const devOtp = await generateAndStorePickupOtp({
+  const offlineVerifier = await generateAndStorePickupOtp({
     parcelId: parcel.id,
     trackingCode: parcel.tracking_code,
     receiverPhone: parcel.receiver_phone,
@@ -668,12 +908,13 @@ export async function confirmParcelArrivalDispatcher(userId: string, code: strin
     destinationTerminal: parcel.destination_terminal,
   });
 
+  // Never expose plaintext OTP to dispatcher! Only the salted one-way verifier hash for offline check.
   return {
     ok: true as const,
     trackingCode: parcel.tracking_code,
     status: "ready_for_pickup",
     otpSentToEmail: Boolean(parcel.receiver_email && isBrevoConfigured()),
-    ...(getEnv().NODE_ENV !== "production" ? { devPickupOtp: devOtp } : {}),
+    offlineVerifier,
   };
 }
 
@@ -731,6 +972,8 @@ export async function completeParcelPickupDispatcher(
           paid_by = CASE WHEN payment_model = 'receiver_pays' THEN 'receiver' ELSE paid_by END,
           payment_method = CASE WHEN payment_model = 'receiver_pays' THEN ${input.paymentMethod ?? "cash"} ELSE payment_method END,
           pickup_otp_hash = NULL,
+          pickup_otp_salt = NULL,
+          pickup_otp_offline_hash = NULL,
           updated_at = now()
       WHERE id = ${p.id}::uuid
     `;
@@ -914,6 +1157,49 @@ export async function getMyParcels(userId: string) {
 
     const details = await Promise.all(idRows.map((r) => fetchParcelDetailById(r.id)));
     return details.filter((d): d is NonNullable<typeof d> => d !== null);
+  });
+}
+
+export async function getMyNotifications(userId: string) {
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    const rows = await tx<{
+      id: string;
+      kind: string;
+      title: string;
+      body: string;
+      meta: Record<string, unknown>;
+      read_at: string | null;
+      created_at: string;
+    }[]>`
+      SELECT id, kind, title, body, meta, read_at, created_at
+      FROM public.user_notifications
+      WHERE user_id = ${userId}::uuid
+      ORDER BY created_at DESC
+      LIMIT 30
+    `;
+    return rows;
+  });
+}
+
+export async function markNotificationRead(userId: string, id: string) {
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    await tx`
+      UPDATE public.user_notifications
+      SET read_at = coalesce(read_at, now())
+      WHERE id = ${id}::uuid AND user_id = ${userId}::uuid
+    `;
+    return { ok: true as const };
+  });
+}
+
+export async function markAllNotificationsRead(userId: string) {
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    await tx`
+      UPDATE public.user_notifications
+      SET read_at = coalesce(read_at, now())
+      WHERE user_id = ${userId}::uuid AND read_at IS NULL
+    `;
+    return { ok: true as const };
   });
 }
 

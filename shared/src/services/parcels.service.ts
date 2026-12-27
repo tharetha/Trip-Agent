@@ -98,6 +98,23 @@ export interface ParcelFinanceSummary {
   openExceptions: number;
 }
 
+export interface OfflineOtpVerifier {
+  trackingCode: string;
+  salt: string;
+  verifierHash: string;
+  expiresAt: string;
+}
+
+export interface UserNotificationItem {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  meta: Record<string, unknown>;
+  read_at: string | null;
+  created_at: string;
+}
+
 export interface CreatedParcelInvoice {
   id: string;
   trackingCode: string;
@@ -110,21 +127,64 @@ export interface CreatedParcelInvoice {
   feeAmount: number;
   paymentModel: ParcelPaymentModel;
   senderName: string;
+  senderPhone?: string;
+  senderEmail?: string | null;
   receiverName: string;
   receiverPhone: string;
   receiverEmail: string | null;
   originTerminal: string;
   destinationTerminal: string;
   weightKg: number;
+  dimensions?: string | null;
+  description?: string | null;
+  notes?: string | null;
   trip: {
     id: string;
     origin: string;
     destination: string;
     depart_at: string;
+    eta_at?: string;
     bus_name: string | null;
     bus_type: string;
   };
   createdAt: string;
+}
+
+export function parcelRecordToInvoice(p: ParcelRecord): CreatedParcelInvoice {
+  return {
+    id: p.id,
+    trackingCode: p.tracking_code,
+    qrUrl: `/track?parcel=${p.tracking_code}`,
+    operatorName: p.operator_name || "Trip Agent Operator",
+    operatorPhone: p.operator_phone || "",
+    status: p.status,
+    paymentStatus: p.payment_status,
+    codAmount: p.cod_amount,
+    feeAmount: p.fee_amount,
+    paymentModel: p.payment_model,
+    senderName: p.sender_name,
+    senderPhone: p.sender_phone,
+    senderEmail: p.sender_email,
+    receiverName: p.receiver_name,
+    receiverPhone: p.receiver_phone,
+    receiverEmail: p.receiver_email,
+    originTerminal: p.origin_terminal,
+    destinationTerminal: p.destination_terminal,
+    weightKg: p.weight_kg,
+    dimensions: p.dimensions,
+    description: p.description,
+    notes: p.notes,
+    trip: {
+      id: p.trip_id || "",
+      origin: p.trip_origin || p.origin_terminal,
+      destination: p.trip_destination || p.destination_terminal,
+      depart_at: p.depart_at || p.created_at,
+      eta_at: p.eta_at || undefined,
+      bus_name: p.bus_name || null,
+      bus_type: p.bus_type || "Coach",
+    },
+    createdAt: p.created_at,
+  };
 }
 
 export const parcelsService = {
@@ -170,6 +230,36 @@ export const parcelsService = {
     return apiFetch<ParcelDetail>(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}`);
   },
 
+  update(
+    code: string,
+    input: {
+      tripId?: string;
+      senderName?: string;
+      senderPhone?: string;
+      senderEmail?: string;
+      receiverName?: string;
+      receiverPhone?: string;
+      receiverEmail?: string;
+      originTerminal?: string;
+      destinationTerminal?: string;
+      originStopSequence?: number;
+      destinationStopSequence?: number;
+      weightKg?: number;
+      dimensions?: string;
+      description?: string;
+      feeAmount?: number;
+      paymentModel?: ParcelPaymentModel;
+      codAmount?: number | null;
+      paymentMethod?: "cash" | "mobile_money" | "card";
+      notes?: string;
+    },
+  ): Promise<ParcelDetail> {
+    return apiFetch<ParcelDetail>(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}`, {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    });
+  },
+
   scanLoad(code: string, tripId?: string): Promise<{ ok: true; trackingCode: string; status: string }> {
     return apiFetch(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}/load`, {
       method: "POST",
@@ -182,7 +272,7 @@ export const parcelsService = {
     trackingCode: string;
     status: string;
     otpSentToEmail: boolean;
-    devPickupOtp?: string;
+    offlineVerifier?: OfflineOtpVerifier;
   }> {
     return apiFetch(`/parcels/${encodeURIComponent(code.trim().toUpperCase())}/confirm-arrival`, {
       method: "POST",
@@ -226,6 +316,19 @@ export const parcelsService = {
   async getMine(): Promise<ParcelDetail[]> {
     const data = await apiFetch<{ parcels: ParcelDetail[] }>("/parcels/mine");
     return data.parcels;
+  },
+
+  async getNotifications(): Promise<UserNotificationItem[]> {
+    const data = await apiFetch<{ notifications: UserNotificationItem[] }>("/parcels/notifications");
+    return data.notifications;
+  },
+
+  markNotificationRead(id: string): Promise<{ ok: true }> {
+    return apiFetch(`/parcels/notifications/${encodeURIComponent(id)}/read`, { method: "POST" });
+  },
+
+  markAllNotificationsRead(): Promise<{ ok: true }> {
+    return apiFetch("/parcels/notifications/read-all", { method: "POST" });
   },
 
   requestPublicOtp(input: {

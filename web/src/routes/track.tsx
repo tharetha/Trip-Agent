@@ -3,8 +3,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { Package } from "lucide-react";
 import { toast } from "sonner";
+import { ParcelLiveMap } from "@shared/components/ParcelLiveMap";
 import { ParcelTimeline } from "@shared/components/ParcelTimeline";
-import { TripTracking } from "@shared/components/TripTracking";
 import { parcelsService } from "@shared/services/parcels.service";
 import { kwacha } from "@/lib/bus";
 
@@ -263,28 +263,17 @@ function Track() {
               )}
           </div>
 
-          {detailQ.data.parcel.trip_id && (
-            <div className="rounded-2xl border bg-card p-5">
-              <p className="mb-2 text-xs font-bold uppercase text-muted-foreground">
-                Live Bus GPS Location
-              </p>
-              <TripTracking
-                tracking={{
-                  gps_latitude: detailQ.data.parcel.gps_latitude ?? null,
-                  gps_longitude: detailQ.data.parcel.gps_longitude ?? null,
-                  gps_updated_at: detailQ.data.parcel.gps_updated_at ?? null,
-                  telemetry_heading: detailQ.data.parcel.telemetry_heading ?? null,
-                  telemetry_speed_kmh: detailQ.data.parcel.telemetry_speed_kmh ?? null,
-                  telemetry_altitude_m: detailQ.data.parcel.telemetry_altitude_m ?? null,
-                  active_started_at: detailQ.data.parcel.active_started_at ?? null,
-                  live_status: detailQ.data.parcel.trip_live_status ?? "on_time",
-                  eta_at: detailQ.data.parcel.eta_at ?? new Date().toISOString(),
-                  delay_minutes: detailQ.data.parcel.delay_minutes ?? 0,
-                  status: "scheduled",
-                }}
-              />
-            </div>
-          )}
+          <ParcelLiveMap
+            status={detailQ.data.parcel.status}
+            lat={detailQ.data.parcel.gps_latitude ?? null}
+            lon={detailQ.data.parcel.gps_longitude ?? null}
+            gpsUpdatedAt={detailQ.data.parcel.gps_updated_at ?? null}
+            speedKmh={detailQ.data.parcel.telemetry_speed_kmh ?? null}
+            heading={detailQ.data.parcel.telemetry_heading ?? null}
+            liveStatus={detailQ.data.parcel.trip_live_status ?? "on_time"}
+            etaAt={detailQ.data.parcel.eta_at ?? null}
+            delayMinutes={detailQ.data.parcel.delay_minutes ?? 0}
+          />
 
           <div className="rounded-2xl border bg-card p-5">
             <p className="mb-3 text-xs font-bold uppercase text-muted-foreground">

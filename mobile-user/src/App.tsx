@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
+  Bell,
   BusFront,
   CalendarDays,
   Compass,
@@ -21,6 +22,7 @@ import { toast } from "sonner";
 import heroFalls from "@/assets/hero-falls.jpg";
 import { AuthPanel } from "@shared/components/AuthPanel";
 import { DigitalTicket } from "@shared/components/DigitalTicket";
+import { ParcelLiveMap } from "@shared/components/ParcelLiveMap";
 import { ParcelTimeline } from "@shared/components/ParcelTimeline";
 import {
   PassengerBioFields,
@@ -68,6 +70,14 @@ export function App() {
   const [selectedTicketCode, setSelectedTicketCode] = useState<string | null>(null);
 
   const firstName = user?.fullName?.trim().split(/\s+/)[0] || "";
+
+  const notifBadgeQ = useQuery({
+    queryKey: ["my-parcel-notifs", user?.id],
+    enabled: Boolean(user),
+    refetchInterval: 20_000,
+    queryFn: () => parcelsService.getNotifications(),
+  });
+  const unreadNotifCount = (notifBadgeQ.data ?? []).filter((n) => !n.read_at).length;
 
   async function signOut() {
     await qc.cancelQueries();
@@ -177,6 +187,7 @@ export function App() {
           onClick={() => setTab("track")}
           icon={<Search className="size-4" />}
           label="Track"
+          badge={unreadNotifCount}
         />
         <NavTab
           active={tab === "account"}
@@ -194,21 +205,30 @@ function NavTab({
   onClick,
   icon,
   label,
+  badge = 0,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
+  badge?: number;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold ${
+      className={`relative flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[11px] font-semibold ${
         active ? "text-primary" : "text-muted-foreground"
       }`}
     >
-      {icon}
+      <span className="relative">
+        {icon}
+        {badge > 0 && (
+          <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold text-destructive-foreground">
+            {badge > 9 ? "9+" : badge}
+          </span>
+        )}
+      </span>
       <span>{label}</span>
     </button>
   );
@@ -1272,6 +1292,15 @@ function TrackTicketTab({
     queryFn: () => parcelsService.getMine(),
   });
 
+  const notifQ = useQuery({
+    queryKey: ["my-parcel-notifs", user?.id],
+    enabled: Boolean(user && mode === "parcels"),
+    refetchInterval: 20_000,
+    queryFn: () => parcelsService.getNotifications(),
+  });
+
+  const unreadNotifs = (notifQ.data ?? []).filter((n) => !n.read_at);
+
   const activeParcel = (myParcelsQ.data ?? []).find(
     (d) => d.parcel.tracking_code === selectedParcelCode,
   );
@@ -1381,28 +1410,17 @@ function TrackTicketTab({
               )}
           </div>
 
-          {activeParcel.parcel.trip_id && (
-            <div className="rounded-2xl border bg-card p-4">
-              <p className="mb-2 text-xs font-bold uppercase text-muted-foreground">
-                Live Bus GPS Location
-              </p>
-              <TripTracking
-                tracking={{
-                  gps_latitude: activeParcel.parcel.gps_latitude ?? null,
-                  gps_longitude: activeParcel.parcel.gps_longitude ?? null,
-                  gps_updated_at: activeParcel.parcel.gps_updated_at ?? null,
-                  telemetry_heading: activeParcel.parcel.telemetry_heading ?? null,
-                  telemetry_speed_kmh: activeParcel.parcel.telemetry_speed_kmh ?? null,
-                  telemetry_altitude_m: activeParcel.parcel.telemetry_altitude_m ?? null,
-                  active_started_at: activeParcel.parcel.active_started_at ?? null,
-                  live_status: activeParcel.parcel.trip_live_status ?? "on_time",
-                  eta_at: activeParcel.parcel.eta_at ?? new Date().toISOString(),
-                  delay_minutes: activeParcel.parcel.delay_minutes ?? 0,
-                  status: "scheduled",
-                }}
-              />
-            </div>
-          )}
+          <ParcelLiveMap
+            status={activeParcel.parcel.status}
+            lat={activeParcel.parcel.gps_latitude ?? null}
+            lon={activeParcel.parcel.gps_longitude ?? null}
+            gpsUpdatedAt={activeParcel.parcel.gps_updated_at ?? null}
+            speedKmh={activeParcel.parcel.telemetry_speed_kmh ?? null}
+            heading={activeParcel.parcel.telemetry_heading ?? null}
+            liveStatus={activeParcel.parcel.trip_live_status ?? "on_time"}
+            etaAt={activeParcel.parcel.eta_at ?? null}
+            delayMinutes={activeParcel.parcel.delay_minutes ?? 0}
+          />
 
           <div className="rounded-2xl border bg-card p-4">
             <p className="mb-3 text-xs font-bold uppercase text-muted-foreground">
@@ -1412,7 +1430,38 @@ function TrackTicketTab({
           </div>
         </div>
       ) : (
-        <div className="space-y-2.5 text-xs">
+        <div className="space-y-3 text-xs">
+          {unreadNotifs.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-primary/30 bg-primary/5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 font-bold text-primary">
+                  <Bell className="size-3.5" /> Updates &amp; Pickup OTP ({unreadNotifs.length})
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await parcelsService.markAllNotificationsRead().catch(() => {});
+                    notifQ.refetch();
+                  }}
+                  className="text-[10px] font-semibold text-primary underline"
+                >
+                  Mark all read
+                </button>
+              </div>
+              {unreadNotifs.slice(0, 5).map((n) => (
+                <div key={n.id} className="rounded-xl border bg-card p-2.5">
+                  <p className="font-bold text-foreground">{n.title}</p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{n.body}</p>
+                  {typeof n.meta?.["otp"] === "string" && (
+                    <p className="mt-1.5 inline-block rounded-lg bg-emerald-100 px-2.5 py-1 font-mono text-sm font-extrabold tracking-widest text-emerald-900">
+                      OTP: {n.meta["otp"]}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
           <h1 className="text-xl font-semibold">My Parcels</h1>
           {myParcelsQ.isLoading && (
             <p className="rounded-xl border bg-card p-4 text-muted-foreground">Loading parcels…</p>
