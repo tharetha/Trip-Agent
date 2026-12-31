@@ -11,6 +11,7 @@ export const approveOperatorSchema = z.object({
 export const reviewOperatorDocSchema = z.object({
   status: z.enum(["pending", "approved", "rejected"]),
   adminNotes: z.string().trim().max(400).optional(),
+  expiresAt: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").nullable().optional(),
 });
 
 export const updateAdminRecordSchema = z

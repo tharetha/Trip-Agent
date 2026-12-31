@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
 import { SeatMap } from "@shared/components/SeatMap";
+import { VerifiedBadge } from "@shared/components/VerifiedBadge";
 import {
   PassengerBioFields,
   defaultPassengerBio,
@@ -274,10 +275,23 @@ function Trip() {
     <main className="mx-auto grid max-w-5xl gap-8 px-4 py-10 md:grid-cols-[1fr_380px]">
       <section className="space-y-8">
         <div>
-          <p className="text-sm text-muted-foreground">
-            {t.operators?.name} · {t.bus_type}
-            {t.bus_name ? ` · ${t.bus_name}` : ""}
-          </p>
+          <div className="flex items-center gap-2.5 text-sm text-muted-foreground">
+            {t.operators?.logo_data_url && (
+              <img
+                src={t.operators.logo_data_url}
+                alt={`${t.operators.name} logo`}
+                className="size-8 rounded-lg border bg-white object-contain p-0.5"
+              />
+            )}
+            <p className="inline-flex flex-wrap items-center gap-1.5">
+              <span className="font-semibold text-foreground">{t.operators?.name}</span>
+              {t.operators?.approved && <VerifiedBadge size="sm" />}
+              <span>
+                · {t.bus_type}
+                {t.bus_name ? ` · ${t.bus_name}` : ""}
+              </span>
+            </p>
+          </div>
           <h1 className="mt-1 text-3xl font-semibold">
             {t.origin} → {t.destination}
           </h1>

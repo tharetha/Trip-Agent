@@ -11,8 +11,9 @@ export interface AdminOperatorDocument {
   doc_label: string;
   file_name: string;
   size_bytes: number;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "expired";
   admin_notes?: string | null;
+  expires_at?: string | null;
   created_at: string;
 }
 
@@ -21,6 +22,7 @@ export interface AdminOperator {
   name: string;
   phone: string;
   approved: boolean;
+  frozen_reason?: string | null;
   created_at: string;
   tpin?: string | null;
   logo_data_url?: string | null;
@@ -301,7 +303,7 @@ export const adminService = {
   reviewOperatorDocument(
     operatorId: string,
     docId: string,
-    patch: { status: "pending" | "approved" | "rejected"; adminNotes?: string },
+    patch: { status: "pending" | "approved" | "rejected"; adminNotes?: string; expiresAt?: string | null },
   ): Promise<{ id: string; status: string }> {
     return apiFetch(
       `/admin/operators/${encodeURIComponent(operatorId)}/documents/${encodeURIComponent(docId)}`,

@@ -30,7 +30,13 @@ export interface BulkVehiclePreviewRow {
     initial_odometer_km: number;
     initial_engine_hours: number;
     service_interval_km: number;
-    current_terminal_code: string | null;
+    current_terminal_code?: string | null;
+    insurance_issued_at?: string | null;
+    insurance_expires_at?: string | null;
+    road_tax_issued_at?: string | null;
+    road_tax_expires_at?: string | null;
+    fitness_issued_at?: string | null;
+    fitness_expires_at?: string | null;
     notes: string | null;
     valid: boolean;
     errors: string[];
@@ -207,8 +213,15 @@ export async function previewBulkFleetFile(
             const odoStr = getVal("initial_odometer_km", 5) || "0";
             const engStr = getVal("initial_engine_hours", 6) || "0";
             const svcStr = getVal("service_interval_km", 7) || "10000";
-            const termCode = getVal("current_terminal_code", 8) || null;
-            const notes = getVal("notes", 9) || getVal("notes_identifiers", 9) || null;
+            const insIssued = getVal("insurance_issued_at", 8) || null;
+            const insExpiry = getVal("insurance_expires_at", 9) || null;
+            const taxIssued = getVal("road_tax_issued_at", 10) || null;
+            const taxExpiry = getVal("road_tax_expires_at", 11) || null;
+            const fitIssued = getVal("fitness_issued_at", 12) || null;
+            const fitExpiry = getVal("fitness_expires_at", 13) || null;
+            const notes = getVal("notes", 14) || getVal("notes_identifiers", 14) || null;
+
+            const isValidDate = (d: string | null) => !d || /^\d{4}-\d{2}-\d{2}$/.test(d);
 
             const errors: string[] = [];
             if (!plate || plate.length < 3) errors.push("Missing/invalid plate_number");
@@ -236,6 +249,9 @@ export async function previewBulkFleetFile(
             if (!Number.isFinite(odo) || odo < 0) errors.push("initial_odometer_km must be >= 0");
             if (!Number.isFinite(eng) || eng < 0) errors.push("initial_engine_hours must be >= 0");
             if (!Number.isFinite(svc) || svc <= 0) errors.push("service_interval_km must be > 0");
+            if (!isValidDate(insIssued) || !isValidDate(insExpiry)) errors.push("Insurance dates must be YYYY-MM-DD");
+            if (!isValidDate(taxIssued) || !isValidDate(taxExpiry)) errors.push("Road tax dates must be YYYY-MM-DD");
+            if (!isValidDate(fitIssued) || !isValidDate(fitExpiry)) errors.push("Fitness dates must be YYYY-MM-DD");
 
             if (plate) seenBatch.add(plate);
 
@@ -249,7 +265,12 @@ export async function previewBulkFleetFile(
                 initial_odometer_km: Number.isFinite(odo) ? odo : 0,
                 initial_engine_hours: Number.isFinite(eng) ? eng : 0,
                 service_interval_km: Number.isFinite(svc) ? svc : 10000,
-                current_terminal_code: termCode,
+                insurance_issued_at: insIssued,
+                insurance_expires_at: insExpiry,
+                road_tax_issued_at: taxIssued,
+                road_tax_expires_at: taxExpiry,
+                fitness_issued_at: fitIssued,
+                fitness_expires_at: fitExpiry,
                 notes,
                 valid: errors.length === 0,
                 errors,
@@ -284,7 +305,10 @@ export async function commitBulkFleetRows(
           operator_id, registration_no, fleet_name, make_model, year_of_manufacture,
           bus_type, seats_total, seat_layout, seat_config,
           current_odometer_km, engine_hours, service_interval_km, last_service_odometer_km,
-          current_terminal_code, notes, fleet_status
+          insurance_issued_at, insurance_expires_at,
+          road_tax_issued_at, road_tax_expires_at,
+          fitness_issued_at, fitness_expires_at,
+          notes, fleet_status
         )
         VALUES (
           ${operatorId}::uuid,
@@ -300,7 +324,12 @@ export async function commitBulkFleetRows(
           ${r.initial_engine_hours},
           ${r.service_interval_km},
           ${r.initial_odometer_km},
-          ${r.current_terminal_code},
+          ${r.insurance_issued_at || null}::date,
+          ${r.insurance_expires_at || null}::date,
+          ${r.road_tax_issued_at || null}::date,
+          ${r.road_tax_expires_at || null}::date,
+          ${r.fitness_issued_at || null}::date,
+          ${r.fitness_expires_at || null}::date,
           ${r.notes},
           'AVAILABLE'
         )
@@ -417,7 +446,11 @@ export async function listFmsVehiclesWithActiveTrips(userId: string, operatorId:
             service_interval_km: string | number;
             last_service_odometer_km: string | number;
             current_terminal_code: string | null;
+            insurance_issued_at: string | null;
             insurance_expires_at: string | null;
+            road_tax_issued_at: string | null;
+            road_tax_expires_at: string | null;
+            fitness_issued_at: string | null;
             fitness_expires_at: string | null;
             vin_chassis: string | null;
             notes: string | null;
@@ -470,7 +503,11 @@ export async function listFmsVehiclesWithActiveTrips(userId: string, operatorId:
             service_interval_km: string | number;
             last_service_odometer_km: string | number;
             current_terminal_code: string | null;
+            insurance_issued_at: string | null;
             insurance_expires_at: string | null;
+            road_tax_issued_at: string | null;
+            road_tax_expires_at: string | null;
+            fitness_issued_at: string | null;
             fitness_expires_at: string | null;
             vin_chassis: string | null;
             notes: string | null;

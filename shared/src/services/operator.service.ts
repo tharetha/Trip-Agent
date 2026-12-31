@@ -12,6 +12,7 @@ export interface OperatorProfile {
     approved: boolean;
     created_at: string;
     tpin?: string | null;
+    frozen_reason?: string | null;
     logo_data_url?: string | null;
   } | null;
   role: OperatorStaffRole | null;
@@ -24,9 +25,28 @@ export interface OperatorDocMeta {
   doc_label: string;
   file_name: string;
   size_bytes: number;
-  status: "pending" | "approved" | "rejected";
+  status: "pending" | "approved" | "rejected" | "expired";
   admin_notes?: string | null;
+  expires_at?: string | null;
   created_at: string;
+}
+
+export interface ComplianceAlertPayload {
+  notifications: {
+    id: string;
+    kind: string;
+    title: string;
+    body: string;
+    meta: Record<string, unknown>;
+    created_at: string;
+  }[];
+  expiringVehicles: {
+    id: string;
+    registration_no: string;
+    insurance_expires_at: string | null;
+    road_tax_expires_at: string | null;
+    fitness_expires_at: string | null;
+  }[];
 }
 
 export interface OperatorTrip {
@@ -207,7 +227,11 @@ export interface FmsVehicle {
   service_interval_km: number;
   last_service_odometer_km: number;
   current_terminal_code: string | null;
+  insurance_issued_at?: string | null;
   insurance_expires_at: string | null;
+  road_tax_issued_at?: string | null;
+  road_tax_expires_at?: string | null;
+  fitness_issued_at?: string | null;
   fitness_expires_at: string | null;
   vin_chassis: string | null;
   notes: string | null;
@@ -241,7 +265,13 @@ export interface BulkVehiclePreviewRow {
   initial_odometer_km: number;
   initial_engine_hours: number;
   service_interval_km: number;
-  current_terminal_code: string | null;
+  current_terminal_code?: string | null;
+  insurance_issued_at?: string | null;
+  insurance_expires_at?: string | null;
+  road_tax_issued_at?: string | null;
+  road_tax_expires_at?: string | null;
+  fitness_issued_at?: string | null;
+  fitness_expires_at?: string | null;
   notes: string | null;
   valid: boolean;
   errors: string[];
@@ -428,6 +458,8 @@ export interface PrintableIssuedTicket {
   id: string;
   seat_no: number;
   seat_code: string | null;
+  ticket_code?: string | null;
+  unit_price?: number | null;
   passenger_name: string;
   passenger_phone: string | null;
   verification_token: string;
@@ -520,11 +552,35 @@ export const operatorService = {
     fileName: string;
     mimeType: "application/pdf";
     fileBase64: string;
+    expiresAt?: string | null;
   }): Promise<{ id: string }> {
     return apiFetch<{ id: string }>("/operator/documents", {
       method: "POST",
       body: JSON.stringify(input),
     });
+  },
+
+  replaceDocument(
+    id: string,
+    input: {
+      docLabel?: string;
+      fileName: string;
+      mimeType: "application/pdf";
+      fileBase64: string;
+      expiresAt?: string | null;
+    },
+  ): Promise<{ id: string; status: "pending" }> {
+    return apiFetch<{ id: string; status: "pending" }>(
+      `/operator/documents/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  getComplianceAlerts(): Promise<ComplianceAlertPayload> {
+    return apiFetch<ComplianceAlertPayload>("/operator/compliance/alerts");
   },
 
   deleteDocument(id: string): Promise<{ ok: true }> {
@@ -894,7 +950,11 @@ export const operatorService = {
       initialEngineHours?: number;
       serviceIntervalKm: number;
       currentTerminalCode?: string | null;
+      insuranceIssuedAt?: string | null;
       insuranceExpiresAt?: string | null;
+      roadTaxIssuedAt?: string | null;
+      roadTaxExpiresAt?: string | null;
+      fitnessIssuedAt?: string | null;
       fitnessExpiresAt?: string | null;
       vinChassis?: string | null;
       notes?: string | null;

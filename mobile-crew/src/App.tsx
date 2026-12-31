@@ -70,11 +70,12 @@ export function App() {
   const [verifyTripId, setVerifyTripId] = useState<string | null>(null);
 
   const role = user?.operatorRole ?? null;
+  const isAdmin = Boolean(user?.roles.includes("admin"));
   const isDriver = role === "driver";
   const isConductor = role === "conductor";
   const isDispatcher = role === "dispatcher";
-  const isOwner = role === "owner";
-  const canDrive = isDriver || isOwner;
+  const isCrewRole = isDriver || isConductor || isDispatcher;
+  const canDrive = isDriver;
   // Strictly restrict QR boarding scanning to Drivers and Conductors ONLY
   const canVerify = isConductor || (isDriver && Boolean(!user?.operatorHasConductors));
 
@@ -95,7 +96,7 @@ export function App() {
     toast.success("Signed out");
   }
 
-  const showRoleBlock = Boolean(user && !role);
+  const showRoleBlock = Boolean(user && (!isCrewRole || isAdmin));
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col bg-background pb-20">
@@ -105,11 +106,11 @@ export function App() {
             Trip Agent Crew<span className="text-accent">.</span>
           </p>
           <p className="text-[11px] text-muted-foreground">
-            {role
-              ? `${role.toUpperCase()}${isDriver && !user?.operatorHasConductors ? " · CONDUCTOR FALLBACK" : ""}`
+            {isCrewRole && !isAdmin
+              ? `${role!.toUpperCase()}${isDriver && !user?.operatorHasConductors ? " · CONDUCTOR FALLBACK" : ""}`
               : user
-                ? "Traveller account (restricted)"
-                : "Driver & Conductor Portal"}
+                ? "Restricted account"
+                : "Dispatcher, Driver & Conductor Portal"}
           </p>
         </div>
         {user && (
@@ -131,7 +132,7 @@ export function App() {
         ) : !user ? (
           <AuthPanel
             title="Crew Sign In"
-            subtitle="Sign in with your operator-issued driver or conductor account."
+            subtitle="Sign in with your operator-issued dispatcher, driver, or conductor account."
             allowSignup={false}
             onAuthenticated={() => qc.invalidateQueries()}
           />
@@ -139,11 +140,15 @@ export function App() {
           <section className="space-y-4 rounded-2xl border border-amber-500/40 bg-card p-6 text-center">
             <ShieldAlert className="mx-auto size-10 text-amber-600" />
             <div className="space-y-1">
-              <h1 className="text-lg font-bold">Staff Account Required</h1>
+              <h1 className="text-lg font-bold">Crew Account Required</h1>
               <p className="text-xs text-muted-foreground">
-                This app is dedicated to Trip Agent drivers and conductors. Normal travellers
-                should use the <strong>Trip Agent</strong> traveller app to book seats and track
-                live buses.
+                This app is strictly for <strong>Dispatchers</strong>, <strong>Drivers</strong>, and{" "}
+                <strong>Conductors</strong>.{" "}
+                {isAdmin
+                  ? "Admin accounts must sign in on the Admin Command Center web portal."
+                  : role === "owner"
+                    ? "Company Owner accounts must sign in on the Operator Web Portal."
+                    : "Travellers should use the Trip Agent Traveller App to book seats and track live buses."}
               </p>
             </div>
             <button
@@ -212,7 +217,7 @@ export function App() {
         )}
       </main>
 
-      {user && role && (
+      {user && isCrewRole && !isAdmin && (
         <nav className="fixed bottom-0 left-0 right-0 z-30 mx-auto flex max-w-md border-t bg-card/95 backdrop-blur">
           {isDispatcher && (
             <>
@@ -1215,7 +1220,7 @@ function ReceiptTicketList({ receipt }: { receipt: BoothTicketReceipt }) {
         <DigitalTicket
           key={pt.id}
           ticket={{
-            reference: receipt.ticket_code,
+            reference: pt.ticket_code || receipt.ticket_code,
             passenger: pt.passenger_name,
             seat: pt.seat_no,
             seatCode: pt.seat_code,
@@ -1231,7 +1236,11 @@ function ReceiptTicketList({ receipt }: { receipt: BoothTicketReceipt }) {
             dropoff: receipt.dropoff ?? "Main station",
             dropoffTime: receipt.dropoff_time,
             serviceMode: receipt.service_mode,
-            total: receipt.total,
+            total:
+              pt.unit_price ??
+              (receipt.passenger_tickets.length > 0
+                ? Number((receipt.total / receipt.passenger_tickets.length).toFixed(2))
+                : receipt.total),
             paymentMethod: receipt.payment_method,
             liveStatus: receipt.live_status,
             delayMinutes: receipt.delay_minutes,

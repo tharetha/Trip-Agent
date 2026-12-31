@@ -1,8 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "@tanstack/react-router";
+import { configureAppScope } from "@shared/lib/api-client";
 import "./styles.css";
 import { getRouter } from "./router";
+
+configureAppScope("web");
 
 if (typeof window !== "undefined" && "serviceWorker" in navigator && import.meta.env.PROD) {
   window.addEventListener("load", () => {

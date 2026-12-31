@@ -32,6 +32,7 @@ import {
 import { ProfilePanel } from "@shared/components/ProfilePanel";
 import { SeatMap } from "@shared/components/SeatMap";
 import { TripTracking } from "@shared/components/TripTracking";
+import { VerifiedBadge } from "@shared/components/VerifiedBadge";
 import { useSession } from "@shared/hooks/use-session";
 import {
   CITIES,
@@ -87,6 +88,12 @@ export function App() {
     toast.success("Signed out");
   }
 
+  const nonTravellerRole = user
+    ? user.roles.includes("admin")
+      ? "admin"
+      : user.operatorRole
+    : null;
+
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col bg-background pb-20">
       <header className="sticky top-0 z-30 flex items-center justify-between border-b bg-background/95 px-4 py-3 backdrop-blur">
@@ -95,7 +102,11 @@ export function App() {
             Trip Agent<span className="text-accent">.</span>
           </p>
           <p className="text-[11px] text-muted-foreground">
-            {user ? `Hi, ${firstName || "Traveller"}` : "Guest browsing mode"}
+            {nonTravellerRole
+              ? `${nonTravellerRole.toUpperCase()} account (restricted)`
+              : user
+                ? `Hi, ${firstName || "Traveller"}`
+                : "Guest browsing mode"}
           </p>
         </div>
         {user ? (
@@ -118,6 +129,30 @@ export function App() {
       </header>
 
       <main className="flex-1 px-4 py-4">
+        {nonTravellerRole ? (
+          <section className="mt-6 space-y-4 rounded-2xl border border-amber-500/40 bg-card p-6 text-center">
+            <ShieldCheck className="mx-auto size-10 text-amber-600" />
+            <div className="space-y-1">
+              <h1 className="text-lg font-bold">Traveller Account Required</h1>
+              <p className="text-xs text-muted-foreground">
+                This app is strictly for passengers.{" "}
+                {nonTravellerRole === "admin"
+                  ? "Admin accounts must sign in on the Admin Command Center web portal."
+                  : nonTravellerRole === "owner"
+                    ? "Company Owner accounts must sign in on the Operator Web Portal."
+                    : `Your ${nonTravellerRole} account must sign in on the Trip Agent Crew App.`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={signOut}
+              className="w-full rounded-xl bg-primary py-2.5 text-sm font-bold text-primary-foreground"
+            >
+              Sign out &amp; switch account
+            </button>
+          </section>
+        ) : (
+          <>
         {tab === "explore" && (
           <ExploreTab
             selectedTripId={selectedTripId}
@@ -167,8 +202,11 @@ export function App() {
             onOpenTrack={() => setTab("track")}
           />
         )}
+          </>
+        )}
       </main>
 
+      {!nonTravellerRole && (
       <nav className="fixed bottom-0 left-1/2 z-40 flex w-full max-w-md -translate-x-1/2 border-t bg-card px-2 py-1.5">
         <NavTab
           active={tab === "explore"}
@@ -196,6 +234,7 @@ export function App() {
           label="Account"
         />
       </nav>
+      )}
     </div>
   );
 }
@@ -419,9 +458,22 @@ function ExploreTab({
         </button>
 
         <div className="rounded-2xl border bg-card p-4 shadow-sm">
-          <p className="text-xs text-muted-foreground">
-            {t.operators?.name} · {t.bus_type} · {isEnroute ? "Enroute Bus" : "Direct Express"}
-          </p>
+          <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+            {t.operators?.logo_data_url && (
+              <img
+                src={t.operators.logo_data_url}
+                alt={`${t.operators.name} logo`}
+                className="size-7 rounded-lg border bg-white object-contain p-0.5"
+              />
+            )}
+            <p className="inline-flex flex-wrap items-center gap-1">
+              <span className="font-semibold text-foreground">{t.operators?.name}</span>
+              {t.operators?.approved && <VerifiedBadge size="xs" />}
+              <span>
+                · {t.bus_type} · {isEnroute ? "Enroute Bus" : "Direct Express"}
+              </span>
+            </p>
+          </div>
           <h1 className="text-xl font-semibold">
             {t.origin} → {t.destination}
           </h1>
@@ -874,7 +926,17 @@ function ExploreTab({
           {(searchQ.data?.trips ?? []).map((t: SearchTrip) => (
             <article key={t.id} className="rounded-2xl border bg-card p-4 shadow-sm">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-display text-base font-semibold">{t.operator_name}</span>
+                {t.operator_logo_url && (
+                  <img
+                    src={t.operator_logo_url}
+                    alt={`${t.operator_name} logo`}
+                    className="size-7 rounded-lg border bg-white object-contain p-0.5"
+                  />
+                )}
+                <span className="inline-flex items-center gap-1 font-display text-base font-semibold">
+                  {t.operator_name}
+                  {t.operator_approved && <VerifiedBadge size="xs" />}
+                </span>
                 <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-bold">
                   {t.bus_type}
                 </span>
@@ -1070,7 +1132,7 @@ function MyTripsTab({
             <DigitalTicket
               key={pt.id}
               ticket={{
-                reference: t.ticket_code,
+                reference: pt.ticket_code || t.ticket_code,
                 passenger: pt.passenger_name,
                 seat: pt.seat_no,
                 seatCode: pt.seat_code,
@@ -1086,7 +1148,7 @@ function MyTripsTab({
                 dropoff: t.dropoff ?? "Main station",
                 dropoffTime: t.dropoff_time,
                 serviceMode: t.service_mode,
-                total: t.total,
+                total: pt.unit_price ?? (t.seats > 0 ? Number((t.total / t.seats).toFixed(2)) : t.total),
                 paymentMethod: t.payment_method,
                 liveStatus: t.live_status,
                 delayMinutes: t.delay_minutes,

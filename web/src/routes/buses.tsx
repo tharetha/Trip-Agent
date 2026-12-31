@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { BusSearch } from "@/components/bus-search";
+import { VerifiedBadge } from "@shared/components/VerifiedBadge";
 import { useSession } from "@/hooks/use-session";
 import { operatorService } from "@/services/operator.service";
 import { tripsService, type SearchTrip } from "@/services/trips.service";
@@ -60,8 +61,24 @@ const SLOTS = [
 
 function Buses() {
   const { user } = useSession();
-  const isOperatorPortal = user?.operatorRole === "owner" || user?.operatorRole === "dispatcher";
+  const isOperatorPortal = user?.operatorRole === "owner";
+  const isCrewRole =
+    user?.operatorRole === "dispatcher" ||
+    user?.operatorRole === "driver" ||
+    user?.operatorRole === "conductor";
   const [showPublicSearch, setShowPublicSearch] = useState(false);
+
+  if (isCrewRole) {
+    return (
+      <main className="mx-auto max-w-lg px-4 py-16 text-center">
+        <h1 className="text-2xl font-semibold">Crew App Account ({user?.operatorRole})</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Dispatcher, Driver, and Conductor accounts are restricted to the{" "}
+          <strong>Trip Agent Crew App</strong>. Please sign out here and sign in on the Crew App.
+        </p>
+      </main>
+    );
+  }
 
   if (isOperatorPortal && !showPublicSearch) {
     return <OperatorFleetView onTogglePublic={() => setShowPublicSearch(true)} />;
@@ -85,6 +102,7 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
   });
 
   // Manual bus form state
+  const [editingVehicleId, setEditingVehicleId] = useState<string | null>(null);
   const [plate, setPlate] = useState("");
   const [makeModel, setMakeModel] = useState("");
   const [year, setYear] = useState("");
@@ -92,10 +110,81 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
   const [layoutCode, setLayoutCode] = useState<"2x2" | "2x1" | "3x2" | "1x1">("2x2");
   const [odoKm, setOdoKm] = useState(0);
   const [svcInterval, setSvcInterval] = useState(10000);
-  const [termCode, setTermCode] = useState("");
+  const [insIssued, setInsIssued] = useState("");
   const [insExp, setInsExp] = useState("");
+  const [roadTaxIssued, setRoadTaxIssued] = useState("");
+  const [roadTaxExp, setRoadTaxExp] = useState("");
+  const [fitIssued, setFitIssued] = useState("");
   const [fitExp, setFitExp] = useState("");
   const [notes, setNotes] = useState("");
+
+  function resetBusForm() {
+    setEditingVehicleId(null);
+    setPlate("");
+    setMakeModel("");
+    setYear("");
+    setSeats(48);
+    setLayoutCode("2x2");
+    setOdoKm(0);
+    setSvcInterval(10000);
+    setInsIssued("");
+    setInsExp("");
+    setRoadTaxIssued("");
+    setRoadTaxExp("");
+    setFitIssued("");
+    setFitExp("");
+    setNotes("");
+  }
+
+  function startEditBus(v: import("@/services/operator.service").FmsVehicle) {
+    setEditingVehicleId(v.id);
+    setPlate(v.registration_no);
+    setMakeModel(v.make_model || v.bus_type);
+    setYear(v.year_of_manufacture ? String(v.year_of_manufacture) : "");
+    setSeats(v.seats_total);
+    setLayoutCode(
+      (["2x2", "2x1", "3x2", "1x1"].includes(v.seat_layout) ? v.seat_layout : "2x2") as
+        | "2x2"
+        | "2x1"
+        | "3x2"
+        | "1x1",
+    );
+    setOdoKm(v.current_odometer_km);
+    setSvcInterval(v.service_interval_km);
+    setInsIssued(v.insurance_issued_at ?? "");
+    setInsExp(v.insurance_expires_at ?? "");
+    setRoadTaxIssued(v.road_tax_issued_at ?? "");
+    setRoadTaxExp(v.road_tax_expires_at ?? "");
+    setFitIssued(v.fitness_issued_at ?? "");
+    setFitExp(v.fitness_expires_at ?? "");
+    setNotes(v.notes ?? "");
+    setSubTab("onboard");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function docExpiryBadge(label: string, dateStr: string | null | undefined) {
+    if (!dateStr) return null;
+    const daysLeft = Math.ceil((new Date(`${dateStr}T00:00:00Z`).getTime() - Date.now()) / 86400_000);
+    if (daysLeft < 0) {
+      return (
+        <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-bold text-destructive">
+          {label} EXPIRED ({dateStr})
+        </span>
+      );
+    }
+    if (daysLeft <= 30) {
+      return (
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+          {label} expires in {daysLeft}d ({dateStr})
+        </span>
+      );
+    }
+    return (
+      <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+        {label}: {dateStr}
+      </span>
+    );
+  }
 
   // Bulk preview state
   const [bulkPreview, setBulkPreview] = useState<{
@@ -142,6 +231,12 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
     queryFn: () => operatorService.getWeeklyFleetReport(reportStart),
   });
 
+  const complianceQ = useQuery({
+    queryKey: ["operator-compliance-alerts"],
+    refetchInterval: 60_000,
+    queryFn: () => operatorService.getComplianceAlerts(),
+  });
+
   const vehicles = vehiclesQ.data ?? [];
   const fleetLogs = logsQ.data ?? [];
   const filteredVehicles = vehicles.filter((v) => {
@@ -158,9 +253,9 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
 
   function downloadCsvTemplate() {
     const csv = [
-      "plate_number,make_model,year_of_manufacture,seat_capacity,seat_layout_code,initial_odometer_km,initial_engine_hours,service_interval_km,current_terminal_code,notes",
-      "ABB7833,Scania Marcopolo,2022,48,2x2,125000,3200,10000,LSK-IC,Executive blue coach",
-      "BAP4410,Yutong ZK6122,2023,55,2x2,82400,2100,10000,NDL-BD,Main Copperbelt express",
+      "plate_number,make_model,year_of_manufacture,seat_capacity,seat_layout_code,initial_odometer_km,initial_engine_hours,service_interval_km,insurance_issued_at,insurance_expires_at,road_tax_issued_at,road_tax_expires_at,fitness_issued_at,fitness_expires_at,notes",
+      "ABB7833,Scania Marcopolo,2022,48,2x2,125000,3200,10000,2026-01-15,2027-01-15,2026-01-15,2027-01-15,2026-01-15,2027-01-15,Executive blue coach",
+      "BAP4410,Yutong ZK6122,2023,55,2x2,82400,2100,10000,2026-03-01,2027-03-01,2026-03-01,2027-03-01,2026-03-01,2027-03-01,Main Copperbelt express",
     ].join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -303,6 +398,25 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
         </div>
       </div>
 
+      {(complianceQ.data?.expiringVehicles.length ?? 0) > 0 && (
+        <div className="mt-5 space-y-1.5 rounded-2xl border border-amber-500/50 bg-amber-50/80 p-4 text-xs text-amber-950">
+          <p className="font-bold">
+            Compliance Expiry Alert ({complianceQ.data!.expiringVehicles.length} bus
+            {complianceQ.data!.expiringVehicles.length === 1 ? "" : "es"} due within 30 days or expired)
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {complianceQ.data!.expiringVehicles.map((ev) => (
+              <span key={ev.id} className="rounded-full border border-amber-600/30 bg-white px-2.5 py-1 font-medium">
+                <strong>{ev.registration_no}</strong>
+                {ev.insurance_expires_at ? ` · Ins: ${ev.insurance_expires_at}` : ""}
+                {ev.road_tax_expires_at ? ` · Tax: ${ev.road_tax_expires_at}` : ""}
+                {ev.fitness_expires_at ? ` · Fit: ${ev.fitness_expires_at}` : ""}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="mt-6 flex flex-wrap gap-2">
         {(
           [
@@ -376,9 +490,12 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                       <p className="mt-1 text-xs text-muted-foreground">
                         Odometer: <strong>{v.current_odometer_km.toLocaleString()} km</strong> · Engine:{" "}
                         <strong>{v.engine_hours} hrs</strong>
-                        {v.insurance_expires_at ? ` · Insurance exp: ${v.insurance_expires_at}` : ""}
-                        {v.fitness_expires_at ? ` · Fitness exp: ${v.fitness_expires_at}` : ""}
                       </p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {docExpiryBadge("Insurance", v.insurance_expires_at)}
+                        {docExpiryBadge("Road Tax", v.road_tax_expires_at)}
+                        {docExpiryBadge("Fitness", v.fitness_expires_at)}
+                      </div>
                       {v.active_trip && (
                         <p className="mt-1 text-xs font-semibold text-primary">
                           Active Route: {v.active_trip.origin} → {v.active_trip.destination} ({time(v.active_trip.depart_at)}
@@ -389,6 +506,13 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => startEditBus(v)}
+                        className="rounded-lg border px-2.5 py-1 text-xs font-semibold hover:bg-secondary"
+                      >
+                        Edit Bus
+                      </button>
                       <span
                         className={`rounded-full px-3 py-1 text-xs font-bold ${v.fleet_status === "IN_MAINTENANCE"
                             ? "bg-destructive/15 text-destructive"
@@ -503,23 +627,42 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                   busType: makeModel,
                   initialOdometerKm: odoKm,
                   serviceIntervalKm: svcInterval,
-                  currentTerminalCode: termCode || null,
+                  insuranceIssuedAt: insIssued || null,
                   insuranceExpiresAt: insExp || null,
+                  roadTaxIssuedAt: roadTaxIssued || null,
+                  roadTaxExpiresAt: roadTaxExp || null,
+                  fitnessIssuedAt: fitIssued || null,
                   fitnessExpiresAt: fitExp || null,
                   notes: notes || null,
                 });
-                toast.success("Vehicle registered/updated in FMS fleet");
-                setPlate("");
-                setMakeModel("");
+                toast.success(
+                  editingVehicleId
+                    ? `Updated ${plate.toUpperCase()} compliance & fleet details`
+                    : "Vehicle registered/updated in FMS fleet",
+                );
+                resetBusForm();
                 qc.invalidateQueries({ queryKey: ["operator-fms-vehicles"] });
+                qc.invalidateQueries({ queryKey: ["operator-compliance-alerts"] });
               } catch (err) {
                 toast.error(err instanceof Error ? err.message : "Failed to save vehicle");
               }
             }}
           >
-            <h2 className="flex items-center gap-2 font-display text-lg font-semibold">
-              <Plus className="size-4 text-primary" /> Manual Bus Registration &amp; Compliance
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 font-display text-lg font-semibold">
+                <Plus className="size-4 text-primary" />{" "}
+                {editingVehicleId ? `Edit Bus: ${plate}` : "Manual Bus Registration & Compliance"}
+              </h2>
+              {editingVehicleId && (
+                <button
+                  type="button"
+                  onClick={resetBusForm}
+                  className="rounded-full border px-3 py-1 text-xs font-semibold"
+                >
+                  Cancel edit
+                </button>
+              )}
+            </div>
             <div className="grid gap-2 sm:grid-cols-2">
               <input value={plate} onChange={(e) => setPlate(e.target.value)} required placeholder="Number plate (e.g. ABB7833)" className="input" />
               <input value={makeModel} onChange={(e) => setMakeModel(e.target.value)} required placeholder="Make & model (e.g. Yutong ZK6122)" className="input" />
@@ -532,18 +675,29 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                 <option value="1x1">Layout 1x1</option>
               </select>
               <input type="number" min={0} value={odoKm} onChange={(e) => setOdoKm(Number(e.target.value))} placeholder="Current odometer (km)" className="input" />
-              <input type="number" min={500} value={svcInterval} onChange={(e) => setSvcInterval(Number(e.target.value))} placeholder="Service interval (km)" className="input" />
-              <input value={termCode} onChange={(e) => setTermCode(e.target.value)} placeholder="Current terminal (e.g. LSK-IC)" className="input" />
+              <input type="number" min={500} value={svcInterval} onChange={(e) => setSvcInterval(Number(e.target.value))} placeholder="Service interval (km)" className="input sm:col-span-2" />
               <label className="text-xs font-semibold">
-                Insurance expiry <input type="date" value={insExp} onChange={(e) => setInsExp(e.target.value)} className="input mt-1" />
+                Insurance issue date <input type="date" value={insIssued} onChange={(e) => setInsIssued(e.target.value)} className="input mt-1" />
               </label>
               <label className="text-xs font-semibold">
-                Road fitness expiry <input type="date" value={fitExp} onChange={(e) => setFitExp(e.target.value)} className="input mt-1" />
+                Insurance expiry date <input type="date" value={insExp} onChange={(e) => setInsExp(e.target.value)} className="input mt-1" />
+              </label>
+              <label className="text-xs font-semibold">
+                Road tax issue date <input type="date" value={roadTaxIssued} onChange={(e) => setRoadTaxIssued(e.target.value)} className="input mt-1" />
+              </label>
+              <label className="text-xs font-semibold">
+                Road tax expiry date <input type="date" value={roadTaxExp} onChange={(e) => setRoadTaxExp(e.target.value)} className="input mt-1" />
+              </label>
+              <label className="text-xs font-semibold">
+                Fitness issue date <input type="date" value={fitIssued} onChange={(e) => setFitIssued(e.target.value)} className="input mt-1" />
+              </label>
+              <label className="text-xs font-semibold">
+                Fitness expiry date <input type="date" value={fitExp} onChange={(e) => setFitExp(e.target.value)} className="input mt-1" />
               </label>
             </div>
             <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Fleet notes / VIN / color" className="input" />
             <button className="w-full rounded-xl bg-primary py-2.5 font-bold text-primary-foreground">
-              Save vehicle to fleet
+              {editingVehicleId ? "Update bus details" : "Save vehicle to fleet"}
             </button>
           </form>
 
@@ -561,7 +715,7 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
               </button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Columns: <code>plate_number, make_model, year_of_manufacture, seat_capacity, seat_layout_code, initial_odometer_km, initial_engine_hours, service_interval_km, current_terminal_code, notes</code>.
+              Columns: <code>plate_number, make_model, year_of_manufacture, seat_capacity, seat_layout_code, initial_odometer_km, initial_engine_hours, service_interval_km, insurance_issued_at, insurance_expires_at, road_tax_issued_at, road_tax_expires_at, fitness_issued_at, fitness_expires_at, notes</code>.
             </p>
             <div
               role="button"
@@ -1091,7 +1245,17 @@ function TripCard({ t, returnTripId }: { t: SearchTrip; returnTripId?: string })
       <div className="grid gap-4 p-5 md:grid-cols-[1fr_auto]">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <p className="font-display text-lg">{t.operator_name}</p>
+            {t.operator_logo_url && (
+              <img
+                src={t.operator_logo_url}
+                alt={`${t.operator_name} logo`}
+                className="size-8 rounded-lg border bg-white object-contain p-0.5"
+              />
+            )}
+            <p className="inline-flex items-center gap-1 font-display text-lg">
+              {t.operator_name}
+              {t.operator_approved && <VerifiedBadge size="sm" />}
+            </p>
             <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-bold">
               {t.bus_type}
             </span>

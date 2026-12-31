@@ -90,7 +90,9 @@ import {
   upsertFmsVehiclePortal,
   addOwnOperatorDocument,
   deleteOwnOperatorDocument,
+  getOperatorComplianceAlerts,
   listOwnOperatorDocuments,
+  replaceOwnOperatorDocument,
   updateOwnOperatorLogo,
 } from "./operators.service.js";
 import {
@@ -138,6 +140,20 @@ operatorsRoutes.delete("/documents/:id", async (c) => {
   const { id } = idParamSchema.parse({ id: c.req.param("id") });
   const res = await deleteOwnOperatorDocument(auth.userId, id);
   return c.json(res, 200);
+});
+
+operatorsRoutes.patch("/documents/:id", async (c) => {
+  const auth = getRequiredAuth(c);
+  const { id } = idParamSchema.parse({ id: c.req.param("id") });
+  const body = operatorDocInputSchema.parse(await c.req.json());
+  const res = await replaceOwnOperatorDocument(auth.userId, id, body);
+  return c.json(res, 200);
+});
+
+operatorsRoutes.get("/compliance/alerts", async (c) => {
+  const auth = getRequiredAuth(c);
+  const data = await getOperatorComplianceAlerts(auth.userId);
+  return c.json(data, 200);
 });
 
 operatorsRoutes.patch("/logo", async (c) => {

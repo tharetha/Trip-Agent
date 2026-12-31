@@ -23,6 +23,7 @@ import {
   YAxis,
 } from "recharts";
 import { kwacha } from "@/lib/bus";
+import { VerifiedBadge } from "@shared/components/VerifiedBadge";
 import { authService } from "@/services/auth.service";
 import { adminService } from "@/services/admin.service";
 
@@ -267,6 +268,8 @@ function OverviewTab({ onJump }: { onJump: (t: AdminTab) => void }) {
 function OperatorsTab() {
   const qc = useQueryClient();
   const [filter, setFilter] = useState<"all" | "pending" | "approved">("all");
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [expiryDrafts, setExpiryDrafts] = useState<Record<string, string>>({});
   const q = useQuery({
     queryKey: ["admin-operators"],
     queryFn: () => adminService.listOperators(),
@@ -275,15 +278,260 @@ function OperatorsTab() {
   async function setApproved(id: string, approved: boolean) {
     try {
       await adminService.setOperatorApproved(id, approved);
-      toast.success(approved ? "Operator approved" : "Operator hidden");
+      toast.success(approved ? "Operator approved and verified!" : "Operator hidden");
       qc.invalidateQueries({ queryKey: ["admin-operators"] });
       qc.invalidateQueries({ queryKey: ["admin-overview"] });
-    } catch {
-      toast.error("Couldn't save");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't save");
     }
   }
 
-  const list = (q.data ?? []).filter((o) =>
+  const allOperators = q.data ?? [];
+  const reviewing = reviewingId ? allOperators.find((o) => o.id === reviewingId) ?? null : null;
+
+  if (reviewing) {
+    const docs = reviewing.documents ?? [];
+    const approvedCount = docs.filter((d) => d.status === "approved").length;
+    const canApprove = docs.length > 0 && approvedCount === docs.length;
+    const pct = docs.length > 0 ? Math.round((approvedCount / docs.length) * 100) : 0;
+
+    return (
+      <div className="mt-6 space-y-5">
+        <button
+          type="button"
+          onClick={() => setReviewingId(null)}
+          className="text-sm font-semibold text-primary underline"
+        >
+          ← Back to Operators
+        </button>
+
+        <article className="space-y-5 rounded-2xl border bg-card p-6 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-center gap-4">
+              {reviewing.logo_data_url ? (
+                <img
+                  src={reviewing.logo_data_url}
+                  alt={`${reviewing.name} logo`}
+                  className="size-16 rounded-2xl border bg-white object-contain p-1.5"
+                />
+              ) : (
+                <div className="flex size-16 items-center justify-center rounded-2xl border border-dashed text-[10px] font-bold text-muted-foreground">
+                  NO LOGO
+                </div>
+              )}
+              <div>
+                <h2 className="flex flex-wrap items-center gap-2 font-display text-2xl font-semibold">
+                  {reviewing.name}
+                  {reviewing.approved && <VerifiedBadge size="md" />}
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-sans text-[11px] font-bold uppercase ${
+                      reviewing.approved
+                        ? "bg-emerald-100 text-emerald-800"
+                        : reviewing.frozen_reason === "kyc_expired"
+                          ? "bg-destructive/15 text-destructive"
+                          : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {reviewing.approved
+                      ? "Verified"
+                      : reviewing.frozen_reason === "kyc_expired"
+                        ? "Frozen · Re-KYC Required"
+                        : "Pending Verification"}
+                  </span>
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {reviewing.phone}
+                  {reviewing.tpin ? ` · TPIN: ${reviewing.tpin}` : ""} · joined{" "}
+                  {new Date(reviewing.created_at).toLocaleDateString()} ·{" "}
+                  {reviewing.trip_count ?? 0} trips · {reviewing.staff_count ?? 0} team staff
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={!reviewing.approved && !canApprove}
+              onClick={() => setApproved(reviewing.id, !reviewing.approved)}
+              title={
+                !reviewing.approved && !canApprove
+                  ? "Approve every uploaded document below before activating this operator"
+                  : undefined
+              }
+              className={
+                reviewing.approved
+                  ? "rounded-full border px-5 py-2.5 text-sm font-bold"
+                  : canApprove
+                    ? "rounded-full bg-accent px-5 py-2.5 text-sm font-bold text-accent-foreground shadow-sm"
+                    : "cursor-not-allowed rounded-full bg-accent px-5 py-2.5 text-sm font-bold text-accent-foreground opacity-50 blur-[1px]"
+              }
+            >
+              {reviewing.approved ? "Approved · hide" : "Approve Operator Account"}
+            </button>
+          </div>
+
+          <div className="space-y-2 rounded-xl border bg-background p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+              <span>Document Screening Progress</span>
+              <span className={canApprove ? "text-emerald-700" : "text-amber-700"}>
+                {approvedCount} / {docs.length} approved ({pct}%)
+              </span>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full transition-all ${canApprove ? "bg-emerald-600" : "bg-amber-500"}`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            {!reviewing.approved && !canApprove && (
+              <p className="text-xs text-muted-foreground">
+                {docs.length === 0
+                  ? "This operator has not uploaded any legal PDF documents yet. Their account remains frozen."
+                  : "Review every PDF below. Once all documents are marked Approved, the Approve Operator Account button unlocks."}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-xs font-bold uppercase text-muted-foreground">
+              Uploaded Legal &amp; Business Documents ({docs.length}/5 PDF)
+            </h3>
+            {docs.length === 0 ? (
+              <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+                No PDF documents uploaded yet.
+              </div>
+            ) : (
+              docs.map((doc) => {
+                const draftExpiry = expiryDrafts[doc.id] ?? doc.expires_at ?? "";
+                return (
+                  <div
+                    key={doc.id}
+                    className={`space-y-3 rounded-xl border p-4 text-xs ${
+                      doc.status === "approved"
+                        ? "border-emerald-500/40 bg-emerald-50/40"
+                        : doc.status === "rejected" || doc.status === "expired"
+                          ? "border-destructive/40 bg-destructive/5"
+                          : "bg-background"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                          <span>{doc.doc_label}</span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              doc.status === "approved"
+                                ? "bg-emerald-600 text-white"
+                                : doc.status === "rejected" || doc.status === "expired"
+                                  ? "bg-destructive text-destructive-foreground"
+                                  : "bg-amber-200 text-amber-950"
+                            }`}
+                          >
+                            {doc.status}
+                          </span>
+                        </p>
+                        <p className="text-muted-foreground">
+                          {doc.file_name} · {(doc.size_bytes / 1024).toFixed(0)} KB
+                          {doc.expires_at ? ` · Expires ${doc.expires_at}` : ""}
+                        </p>
+                        {doc.admin_notes && (
+                          <p className="rounded-lg bg-destructive/10 px-2.5 py-1.5 text-destructive">
+                            <strong>Admin note:</strong> {doc.admin_notes}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const blob = await adminService.fetchOperatorDocumentBlob(reviewing.id, doc.id);
+                              const url = URL.createObjectURL(blob);
+                              window.open(url, "_blank", "noopener,noreferrer");
+                              setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Could not open PDF");
+                            }
+                          }}
+                          className="rounded-lg border bg-card px-3 py-1.5 font-semibold hover:bg-secondary"
+                        >
+                          View PDF
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-end justify-between gap-3 border-t pt-3">
+                      <label className="text-[11px] font-semibold text-muted-foreground">
+                        Document Expiry Date (optional, triggers Re-KYC freeze on expiry)
+                        <input
+                          type="date"
+                          value={draftExpiry}
+                          onChange={(e) =>
+                            setExpiryDrafts((prev) => ({ ...prev, [doc.id]: e.target.value }))
+                          }
+                          className="input mt-1 w-48 py-1 text-xs"
+                        />
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await adminService.reviewOperatorDocument(reviewing.id, doc.id, {
+                                status: "approved",
+                                expiresAt: draftExpiry || null,
+                              });
+                              toast.success(`${doc.doc_label} approved`);
+                              qc.invalidateQueries({ queryKey: ["admin-operators"] });
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Could not approve document");
+                            }
+                          }}
+                          className="rounded-lg bg-emerald-700 px-3.5 py-2 font-bold text-white"
+                        >
+                          {doc.status === "approved" ? "✓ Save Expiry" : "Approve Doc"}
+                        </button>
+                        {doc.status !== "rejected" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const note = window.prompt(
+                                `Enter required reason for rejecting "${doc.doc_label}":`,
+                              );
+                              if (note === null) return;
+                              if (!note.trim()) {
+                                toast.error("A rejection reason is required so the operator knows what to fix.");
+                                return;
+                              }
+                              try {
+                                await adminService.reviewOperatorDocument(reviewing.id, doc.id, {
+                                  status: "rejected",
+                                  adminNotes: note.trim(),
+                                });
+                                toast.warning(`${doc.doc_label} rejected — operator notified`);
+                                qc.invalidateQueries({ queryKey: ["admin-operators"] });
+                              } catch (err) {
+                                toast.error(err instanceof Error ? err.message : "Could not reject document");
+                              }
+                            }}
+                            className="rounded-lg border border-destructive/50 bg-card px-3.5 py-2 font-bold text-destructive"
+                          >
+                            Reject
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </article>
+      </div>
+    );
+  }
+
+  const list = allOperators.filter((o) =>
     filter === "all" ? true : filter === "approved" ? o.approved : !o.approved,
   );
 
@@ -309,144 +557,92 @@ function OperatorsTab() {
 
       {list.map((o) => {
         const docs = o.documents ?? [];
+        const approvedCount = docs.filter((d) => d.status === "approved").length;
+        const canApprove = docs.length > 0 && approvedCount === docs.length;
+        const rejectedCount = docs.filter((d) => d.status === "rejected" || d.status === "expired").length;
+
         return (
           <article
             key={o.id}
-            className="space-y-3 rounded-2xl border bg-card p-4"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                {o.logo_data_url ? (
-                  <img
-                    src={o.logo_data_url}
-                    alt={`${o.name} logo`}
-                    className="size-12 rounded-xl border bg-white object-contain p-1"
-                  />
-                ) : (
-                  <div className="flex size-12 items-center justify-center rounded-xl border border-dashed text-[10px] font-bold text-muted-foreground">
-                    NO LOGO
-                  </div>
-                )}
-                <div>
-                  <p className="font-semibold">
-                    {o.name}{" "}
-                    <span
-                      className={`ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                        o.approved ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
-                      }`}
-                    >
-                      {o.approved ? "Verified" : "Pending Verification"}
-                    </span>
-                  </p>
-                  <p className="text-sm text-muted-foreground">
-                    {o.phone}
-                    {o.tpin ? ` · TPIN: ${o.tpin}` : ""} · joined{" "}
-                    {new Date(o.created_at).toLocaleDateString()} · {o.trip_count ?? 0} trips ·{" "}
-                    {o.staff_count ?? 0} team staff
-                    {o.rating_avg ? ` · ${o.rating_avg} ★` : ""}
-                  </p>
+            <div className="flex items-center gap-3">
+              {o.logo_data_url ? (
+                <img
+                  src={o.logo_data_url}
+                  alt={`${o.name} logo`}
+                  className="size-12 rounded-xl border bg-white object-contain p-1"
+                />
+              ) : (
+                <div className="flex size-12 items-center justify-center rounded-xl border border-dashed text-[10px] font-bold text-muted-foreground">
+                  NO LOGO
                 </div>
+              )}
+              <div>
+                <p className="flex flex-wrap items-center gap-2 font-semibold">
+                  <span>{o.name}</span>
+                  {o.approved && <VerifiedBadge size="sm" />}
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      o.approved
+                        ? "bg-emerald-100 text-emerald-800"
+                        : o.frozen_reason === "kyc_expired"
+                          ? "bg-destructive/15 text-destructive"
+                          : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {o.approved
+                      ? "Verified"
+                      : o.frozen_reason === "kyc_expired"
+                        ? "Re-KYC Required"
+                        : "Pending Verification"}
+                  </span>
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {o.phone}
+                  {o.tpin ? ` · TPIN: ${o.tpin}` : ""} · joined{" "}
+                  {new Date(o.created_at).toLocaleDateString()} · {o.trip_count ?? 0} trips ·{" "}
+                  {o.staff_count ?? 0} team staff
+                  {o.rating_avg ? ` · ${o.rating_avg} ★` : ""}
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-muted-foreground">
+                  Documents: <strong>{approvedCount}/{docs.length} approved</strong>
+                  {rejectedCount > 0 ? (
+                    <span className="ml-2 font-bold text-destructive">
+                      · {rejectedCount} rejected/expired
+                    </span>
+                  ) : null}
+                </p>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
+                onClick={() => setReviewingId(o.id)}
+                className="rounded-full border border-primary/40 bg-background px-4 py-2 text-sm font-bold text-primary hover:bg-primary/5"
+              >
+                View
+              </button>
+              <button
+                type="button"
+                disabled={!o.approved && !canApprove}
+                title={
+                  !o.approved && !canApprove
+                    ? "Click View and approve all uploaded documents first"
+                    : undefined
+                }
                 onClick={() => setApproved(o.id, !o.approved)}
-                className={`rounded-full px-4 py-2 text-sm font-bold ${
-                  o.approved ? "border" : "bg-accent text-accent-foreground"
-                }`}
+                className={
+                  o.approved
+                    ? "rounded-full border px-4 py-2 text-sm font-bold"
+                    : canApprove
+                      ? "rounded-full bg-accent px-4 py-2 text-sm font-bold text-accent-foreground"
+                      : "cursor-not-allowed rounded-full bg-accent px-4 py-2 text-sm font-bold text-accent-foreground opacity-50 blur-[1px]"
+                }
               >
                 {o.approved ? "Approved · hide" : "Approve operator"}
               </button>
-            </div>
-
-            <div className="rounded-xl border bg-background p-3 text-xs">
-              <p className="mb-2 font-bold uppercase text-muted-foreground">
-                Verification Documents ({docs.length}/5 PDF)
-              </p>
-              {docs.length === 0 ? (
-                <p className="text-muted-foreground">No PDF documents uploaded by this operator yet.</p>
-              ) : (
-                <div className="space-y-2">
-                  {docs.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-semibold">{doc.doc_label}</p>
-                        <p className="text-[11px] text-muted-foreground">
-                          {doc.file_name} · {(doc.size_bytes / 1024).toFixed(0)} KB ·{" "}
-                          <span
-                            className={`font-bold uppercase ${
-                              doc.status === "approved"
-                                ? "text-emerald-700"
-                                : doc.status === "rejected"
-                                  ? "text-destructive"
-                                  : "text-amber-700"
-                            }`}
-                          >
-                            {doc.status}
-                          </span>
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const blob = await adminService.fetchOperatorDocumentBlob(o.id, doc.id);
-                              const url = URL.createObjectURL(blob);
-                              window.open(url, "_blank", "noopener,noreferrer");
-                              setTimeout(() => URL.revokeObjectURL(url), 60_000);
-                            } catch (err) {
-                              toast.error(err instanceof Error ? err.message : "Could not open PDF");
-                            }
-                          }}
-                          className="rounded-lg border px-2.5 py-1 font-semibold hover:bg-secondary"
-                        >
-                          View PDF
-                        </button>
-                        {doc.status !== "approved" && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await adminService.reviewOperatorDocument(o.id, doc.id, { status: "approved" });
-                                toast.success(`${doc.doc_label} verified`);
-                                qc.invalidateQueries({ queryKey: ["admin-operators"] });
-                              } catch {
-                                toast.error("Could not update document status");
-                              }
-                            }}
-                            className="rounded-lg bg-emerald-700 px-2.5 py-1 font-semibold text-white"
-                          >
-                            Approve Doc
-                          </button>
-                        )}
-                        {doc.status !== "rejected" && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const note = window.prompt(`Reason for rejecting ${doc.doc_label}:`) ?? "";
-                              try {
-                                await adminService.reviewOperatorDocument(o.id, doc.id, {
-                                  status: "rejected",
-                                  adminNotes: note.trim() || undefined,
-                                });
-                                toast.warning(`${doc.doc_label} rejected`);
-                                qc.invalidateQueries({ queryKey: ["admin-operators"] });
-                              } catch {
-                                toast.error("Could not update document status");
-                              }
-                            }}
-                            className="rounded-lg border border-destructive/40 px-2.5 py-1 font-semibold text-destructive"
-                          >
-                            Reject
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
           </article>
         );

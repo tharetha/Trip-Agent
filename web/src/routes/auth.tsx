@@ -69,14 +69,30 @@ function AuthPage() {
   const firebaseWebReady = Boolean(getFirebaseWebConfig()) && Boolean(providers.data?.firebasePhoneEnabled);
   const brevoReady = Boolean(providers.data?.brevoEmailEnabled);
 
+  function routeAfterAuth(user: { roles: string[]; operatorRole: string | null }) {
+    if (user.roles.includes("admin")) {
+      navigate({ to: redirect.startsWith("/admin") ? redirect : "/admin" });
+      return;
+    }
+    if (user.operatorRole === "owner") {
+      const ownerAllowed =
+        redirect.startsWith("/operator") ||
+        redirect.startsWith("/buses") ||
+        redirect.startsWith("/my-trips");
+      navigate({ to: ownerAllowed ? redirect : "/operator" });
+      return;
+    }
+    navigate({ to: redirect });
+  }
+
   async function submitPasswordAuth(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     setBusy(true);
     try {
       if (mode === "in") {
-        await authService.login(String(f.get("identifier")), String(f.get("password")));
-        navigate({ to: redirect });
+        const session = await authService.login(String(f.get("identifier")), String(f.get("password")));
+        routeAfterAuth(session.user);
       } else if (isOperatorSignupFlow) {
         const businessName = String(f.get("business_name") || "").trim();
         const businessEmail = String(f.get("business_email") || "").trim();
@@ -153,8 +169,8 @@ function AuthPage() {
     setBusy(true);
     try {
       const idToken = await firebaseConfirm(otpCode.trim());
-      await authService.loginWithFirebase(idToken);
-      navigate({ to: redirect });
+      const session = await authService.loginWithFirebase(idToken);
+      routeAfterAuth(session.user);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Invalid verification code");
     } finally {
@@ -187,8 +203,8 @@ function AuthPage() {
     setBusy(true);
     try {
       if (mode === "email_otp") {
-        await authService.verifyEmailOtp(emailInput, String(f.get("code")));
-        navigate({ to: redirect });
+        const session = await authService.verifyEmailOtp(emailInput, String(f.get("code")));
+        routeAfterAuth(session.user);
       } else {
         await authService.resetPassword(
           emailInput,

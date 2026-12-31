@@ -90,9 +90,13 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
   const [outboxCount, setOutboxCount] = useState(0);
 
   const video = useRef<HTMLVideoElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const fileScanRef = useRef<HTMLInputElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const controls = useRef<{ stop: () => void } | null>(null);
   const scanned = useRef(false);
   const verifying = useRef(false);
+  const [cameraHint, setCameraHint] = useState("");
 
   const q = useQuery({
     queryKey: ["boarding-trips"],
@@ -257,46 +261,174 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
     }
   }
 
-  useEffect(() => {
-    if (!scanning) return;
-    let cancelled = false;
-    scanned.current = false;
-    import("@zxing/browser")
-      .then(async ({ BrowserQRCodeReader }) => {
-        if (cancelled || !video.current) return;
-        try {
-          const c = await new BrowserQRCodeReader().decodeFromConstraints(
-            { video: { facingMode: { ideal: "environment" } }, audio: false },
-            video.current,
-            (r, _e, ctrl) => {
-              if (r && !scanned.current) {
-                scanned.current = true;
-                ctrl.stop();
-                setScanning(false);
-                setRaw(r.getText());
-                void verify(r.getText());
-              }
-            },
-          );
-          if (cancelled) c.stop();
-          else controls.current = c;
-        } catch {
-          if (!cancelled) {
-            setError("Camera unavailable. Allow camera access or enter the QR token below.");
-            setScanning(false);
+  function stopCamera() {
+    controls.current?.stop();
+    controls.current = null;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (video.current) {
+      video.current.srcObject = null;
+    }
+  }
+
+  async function scanFromImageFile(file: File | undefined) {
+    if (!file || !trip) return;
+    setError("");
+    try {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      try {
+        const winAny = window as unknown as {
+          BarcodeDetector?: new (opts: { formats: string[] }) => {
+            detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]>;
+          };
+        };
+        if (winAny.BarcodeDetector) {
+          const detected = await new winAny.BarcodeDetector({ formats: ["qr_code"] }).detect(img);
+          if (detected[0]?.rawValue) {
+            URL.revokeObjectURL(url);
+            setRaw(detected[0].rawValue);
+            void verify(detected[0].rawValue);
+            return;
           }
         }
-      })
-      .catch(() => {
+        const { BrowserQRCodeReader } = await import("@zxing/browser");
+        const res = await new BrowserQRCodeReader().decodeFromImageUrl(url);
+        URL.revokeObjectURL(url);
+        const text = res.getText();
+        setRaw(text);
+        void verify(text);
+      } catch {
+        URL.revokeObjectURL(url);
+        setError("No valid QR code found in that photo. Move closer and retake with good lighting.");
+      }
+    } catch {
+      setError("Could not read selected image file.");
+    }
+  }
+
+  useEffect(() => {
+    if (!scanning) {
+      stopCamera();
+      return;
+    }
+    let cancelled = false;
+    let rafId = 0;
+    scanned.current = false;
+    setCameraHint("");
+
+    async function startCamera() {
+      if (typeof window === "undefined") return;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError(
+          window.isSecureContext
+            ? "This browser does not expose camera access. Use 'Take / Upload QR Photo' below."
+            : "Live camera preview requires HTTPS on mobile browsers (HTTP blocks camera streams). Use 'Take / Upload QR Photo' below — it opens your phone camera directly!",
+        );
+        setScanning(false);
+        return;
+      }
+
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false,
+        });
+      } catch {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        } catch (err) {
+          if (!cancelled) {
+            setError(
+              err instanceof Error && err.name === "NotAllowedError"
+                ? "Camera permission denied. Allow camera access in browser settings or use 'Take / Upload QR Photo'."
+                : "Camera could not start. Use 'Take / Upload QR Photo' below to scan with your phone camera.",
+            );
+            setScanning(false);
+          }
+          return;
+        }
+      }
+
+      if (cancelled || !video.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      streamRef.current = stream;
+      const vid = video.current;
+      vid.srcObject = stream;
+      vid.setAttribute("playsinline", "true");
+      vid.muted = true;
+      await vid.play().catch(() => {});
+
+      const onDecoded = (text: string) => {
+        if (scanned.current || cancelled) return;
+        scanned.current = true;
+        stopCamera();
+        setScanning(false);
+        setRaw(text);
+        void verify(text);
+      };
+
+      // Fast path: native BarcodeDetector (supported on Chrome/Android/Edge)
+      const winAny = window as unknown as {
+        BarcodeDetector?: new (opts: { formats: string[] }) => {
+          detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]>;
+        };
+      };
+      if (winAny.BarcodeDetector) {
+        const detector = new winAny.BarcodeDetector({ formats: ["qr_code"] });
+        setCameraHint("Point camera at the passenger QR code (native detector active)");
+        const tick = async () => {
+          if (cancelled || scanned.current || !vid.videoWidth) {
+            if (!cancelled && !scanned.current) rafId = requestAnimationFrame(tick);
+            return;
+          }
+          try {
+            const codes = await detector.detect(vid);
+            if (codes[0]?.rawValue) {
+              onDecoded(codes[0].rawValue);
+              return;
+            }
+          } catch {
+            // Fall through to next frame
+          }
+          rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
+      // Universal fallback: ZXing decode loop directly from active video stream
+      try {
+        setCameraHint("Point camera at the passenger QR code");
+        const { BrowserQRCodeReader } = await import("@zxing/browser");
+        const reader = new BrowserQRCodeReader();
+        const ctrl = await reader.decodeFromVideoElement(vid, (r) => {
+          if (r) onDecoded(r.getText());
+        });
+        if (cancelled) ctrl.stop();
+        else controls.current = ctrl;
+      } catch {
         if (!cancelled) {
-          setError("Scanner could not load. Enter the QR token below.");
+          setError("Live scanner failed. Use 'Take / Upload QR Photo' below instead.");
           setScanning(false);
         }
-      });
+      }
+    }
+
+    void startCamera();
+
     return () => {
       cancelled = true;
-      controls.current?.stop();
-      controls.current = null;
+      if (rafId) cancelAnimationFrame(rafId);
+      stopCamera();
     };
   }, [scanning, trip]);
 
@@ -484,6 +616,27 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
 
         <button
           type="button"
+          disabled={!trip || busy || qrGateLocked}
+          onClick={() => fileScanRef.current?.click()}
+          className="inline-flex items-center gap-2 rounded-xl border border-primary/40 bg-primary/5 px-4 py-2.5 text-sm font-semibold text-primary disabled:opacity-50"
+        >
+          <Camera className="size-4" />
+          Take / Upload QR Photo
+        </button>
+        <input
+          ref={fileScanRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(e) => {
+            void scanFromImageFile(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
+
+        <button
+          type="button"
           disabled={!trip || busy || !online}
           onClick={downloadManifest}
           className="inline-flex items-center gap-2 rounded-xl border bg-background px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
@@ -494,14 +647,25 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
       </div>
 
       {scanning && (
-        <video
-          ref={video}
-          autoPlay
-          playsInline
-          muted
-          aria-label="Ticket scanner camera"
-          className="aspect-square w-full rounded-lg bg-muted object-cover"
-        />
+        <div className="relative overflow-hidden rounded-xl border bg-black">
+          <video
+            ref={video}
+            autoPlay
+            playsInline
+            muted
+            aria-label="Ticket scanner camera"
+            className="aspect-square w-full object-cover"
+          />
+          <canvas ref={canvas} className="hidden" />
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="h-52 w-52 rounded-2xl border-2 border-emerald-400 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+          </div>
+          {cameraHint && (
+            <p className="absolute bottom-2 left-2 right-2 rounded-lg bg-black/70 px-3 py-1.5 text-center text-xs font-medium text-white">
+              {cameraHint}
+            </p>
+          )}
+        </div>
       )}
 
       <form

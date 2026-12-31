@@ -163,7 +163,7 @@ function Ticket() {
             <DigitalTicket
               key={pt.id}
               ticket={{
-                reference: t.ticket_code,
+                reference: pt.ticket_code || t.ticket_code,
                 passenger: pt.passenger_name,
                 seat: pt.seat_no,
                 seatCode: pt.seat_code,
@@ -179,7 +179,9 @@ function Ticket() {
                 dropoff: t.dropoff ?? "Main station",
                 dropoffTime: t.dropoff_time,
                 serviceMode: t.service_mode,
-                total: t.total,
+                total:
+                  pt.unit_price ??
+                  (t.seats > 0 ? Number((t.total / t.seats).toFixed(2)) : t.total),
                 paymentMethod: t.payment_method,
                 liveStatus: t.live_status,
                 delayMinutes: t.delay_minutes,
@@ -222,7 +224,9 @@ function Ticket() {
           </div>
         )}
 
-      {t.booking?.trips && <TripTracking trip={t.booking.trips} />}
+      {t.status !== "cancelled" &&
+        t.booking?.trips &&
+        t.booking.trips.status !== "cancelled" && <TripTracking trip={t.booking.trips} />}
 
       <section className="mt-8 border-t pt-6">
         <h2 className="text-2xl">Booking updates</h2>

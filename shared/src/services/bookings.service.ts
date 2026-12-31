@@ -103,6 +103,8 @@ export interface TicketDetails {
       trip_id: string;
       seat_no: number;
       seat_code: string | null;
+      ticket_code?: string | null;
+      unit_price?: number | null;
       passenger_name: string;
       passenger_phone: string | null;
       verification_token: string;

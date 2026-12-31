@@ -6,6 +6,8 @@ export type ServiceMode = "enroute_segmented" | "direct_express";
 export interface SearchTrip {
   id: string;
   operator_name: string;
+  operator_logo_url?: string | null;
+  operator_approved?: boolean;
   origin: string;
   destination: string;
   depart_at: string;
@@ -79,7 +81,12 @@ export interface TripDetails {
     status: string;
     live_status: string;
     delay_minutes: number;
-    operators: { name: string; phone: string } | null;
+    operators: {
+      name: string;
+      phone: string;
+      logo_data_url?: string | null;
+      approved?: boolean;
+    } | null;
   } | null;
   stops: TripStop[];
   left: number;

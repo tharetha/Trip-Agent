@@ -48,6 +48,7 @@ export const operatorDocInputSchema = z.object({
     errorMap: () => ({ message: "Only PDF documents are allowed" }),
   }),
   fileBase64: z.string().min(20).max(7_000_000),
+  expiresAt: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD").nullable().optional(),
 });
 
 export const registerOperatorSchema = z.object({
@@ -319,7 +320,11 @@ export const fmsVehicleUpsertSchema = z.object({
   initialEngineHours: z.number().min(0).default(0),
   serviceIntervalKm: z.number().positive().default(10000),
   currentTerminalCode: z.string().trim().max(40).nullable().optional(),
+  insuranceIssuedAt: z.string().trim().nullable().optional(),
   insuranceExpiresAt: z.string().trim().nullable().optional(),
+  roadTaxIssuedAt: z.string().trim().nullable().optional(),
+  roadTaxExpiresAt: z.string().trim().nullable().optional(),
+  fitnessIssuedAt: z.string().trim().nullable().optional(),
   fitnessExpiresAt: z.string().trim().nullable().optional(),
   vinChassis: z.string().trim().max(80).nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),

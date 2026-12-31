@@ -44,7 +44,18 @@ export interface OperatorDto {
   name: string;
   phone: string;
   approved: boolean;
+  frozen_reason?: string | null;
   created_at: string;
+}
+
+function assertOperatorVerified(operator: OperatorDto) {
+  if (!operator.approved) {
+    throw new ForbiddenError(
+      operator.frozen_reason === "kyc_expired"
+        ? "Account frozen: an operator verification document has expired. Re-upload the renewed PDF for re-KYC verification."
+        : "Account frozen until your business documents are uploaded and approved by Admin.",
+    );
+  }
 }
 
 export interface OperatorTripDto {
@@ -175,9 +186,9 @@ export async function getOperatorProfile(userId: string): Promise<{
 }> {
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     const [memberRows, roleRows] = await Promise.all([
-      tx<(OperatorDto & { tpin: string | null; logo_data_url: string | null; staff_role: OperatorStaffRole; is_active: boolean; has_conductors: boolean })[]>`
+      tx<(OperatorDto & { tpin: string | null; frozen_reason: string | null; logo_data_url: string | null; staff_role: OperatorStaffRole; is_active: boolean; has_conductors: boolean })[]>`
         SELECT
-          o.id, o.name, o.phone, o.approved, o.created_at, o.tpin, o.logo_data_url,
+          o.id, o.name, o.phone, o.approved, o.created_at, o.tpin, o.frozen_reason, o.logo_data_url,
           m.role::text AS staff_role,
           m.is_active,
           exists (
@@ -204,6 +215,7 @@ export async function getOperatorProfile(userId: string): Promise<{
           approved: first.approved,
           created_at: first.created_at,
           ...(first.tpin ? { tpin: first.tpin } : {}),
+          ...(first.frozen_reason ? { frozen_reason: first.frozen_reason } : {}),
           ...(first.logo_data_url ? { logo_data_url: first.logo_data_url } : {}),
         }
         : null,
@@ -305,17 +317,17 @@ export async function listOwnOperatorDocuments(userId: string) {
   if (!profile.operator) throw new NotFoundError("Operator registration not found");
   return withDbContext({ role: "service_role" }, async (tx) => {
     return tx`
-      SELECT id, doc_label, file_name, mime_type, size_bytes, status, admin_notes, reviewed_at, created_at
+      SELECT id, doc_label, file_name, mime_type, size_bytes, status, admin_notes, expires_at, reviewed_at, created_at
       FROM public.operator_documents
       WHERE operator_id = ${profile.operator!.id}::uuid
-      ORDER BY created_at DESC
+      ORDER BY created_at ASC
     `;
   });
 }
 
 export async function addOwnOperatorDocument(
   userId: string,
-  doc: { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string },
+  doc: { docLabel: string; fileName: string; mimeType: "application/pdf"; fileBase64: string; expiresAt?: string | null },
 ) {
   const { operator } = await requireWebPortalRole(userId, ["owner"]);
   const { cleanBase64, byteLength } = decodeAndValidatePdfBase64(doc.fileBase64);
@@ -325,18 +337,90 @@ export async function addOwnOperatorDocument(
       SELECT count(*)::int AS cnt FROM public.operator_documents WHERE operator_id = ${operator.id}::uuid
     `;
     if ((cntRows[0]?.cnt ?? 0) >= 5) {
-      throw new BadRequestError("Maximum of 5 verification documents reached. Remove one before uploading another.");
+      throw new BadRequestError("Maximum of 5 verification documents reached. Remove one or re-upload a rejected document.");
     }
     const rows = await tx<{ id: string }[]>`
       INSERT INTO public.operator_documents (
-        operator_id, doc_label, file_name, mime_type, size_bytes, file_base64
+        operator_id, doc_label, file_name, mime_type, size_bytes, file_base64, expires_at
       )
       VALUES (
-        ${operator.id}::uuid, ${doc.docLabel.trim()}, ${doc.fileName.trim()}, 'application/pdf', ${byteLength}, ${cleanBase64}
+        ${operator.id}::uuid, ${doc.docLabel.trim()}, ${doc.fileName.trim()}, 'application/pdf', ${byteLength}, ${cleanBase64},
+        ${doc.expiresAt || null}::date
       )
       RETURNING id
     `;
     return { id: rows[0]!.id };
+  });
+}
+
+export async function replaceOwnOperatorDocument(
+  userId: string,
+  docId: string,
+  doc: { docLabel?: string; fileName: string; mimeType: "application/pdf"; fileBase64: string; expiresAt?: string | null },
+) {
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  const { cleanBase64, byteLength } = decodeAndValidatePdfBase64(doc.fileBase64);
+
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    const existingRows = await tx<{ id: string; status: string; doc_label: string }[]>`
+      SELECT id, status, doc_label FROM public.operator_documents
+      WHERE id = ${docId}::uuid AND operator_id = ${operator.id}::uuid
+      LIMIT 1
+    `;
+    const existing = existingRows[0];
+    if (!existing) throw new NotFoundError("Document not found");
+
+    // Reset ONLY this document to pending so other already-approved documents remain approved
+    await tx`
+      UPDATE public.operator_documents
+      SET doc_label = coalesce(${doc.docLabel?.trim() || null}, doc_label),
+          file_name = ${doc.fileName.trim()},
+          size_bytes = ${byteLength},
+          file_base64 = ${cleanBase64},
+          expires_at = CASE WHEN ${doc.expiresAt !== undefined} THEN ${doc.expiresAt || null}::date ELSE expires_at END,
+          status = 'pending',
+          admin_notes = NULL,
+          reviewed_by = NULL,
+          reviewed_at = NULL,
+          created_at = now()
+      WHERE id = ${docId}::uuid AND operator_id = ${operator.id}::uuid
+    `;
+    return { id: docId, status: "pending" as const };
+  });
+}
+
+export async function getOperatorComplianceAlerts(userId: string) {
+  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  return withDbContext({ role: "service_role" }, async (tx) => {
+    const [notifications, expiringVehicles] = await Promise.all([
+      tx`
+        SELECT id, kind, title, body, meta, read_at, created_at
+        FROM public.user_notifications
+        WHERE user_id = ${userId}::uuid
+          AND kind IN ('vehicle_compliance', 'operator_kyc')
+        ORDER BY created_at DESC
+        LIMIT 30
+      `,
+      tx<{
+        id: string;
+        registration_no: string;
+        insurance_expires_at: string | null;
+        road_tax_expires_at: string | null;
+        fitness_expires_at: string | null;
+      }[]>`
+        SELECT id, registration_no, insurance_expires_at, road_tax_expires_at, fitness_expires_at
+        FROM public.vehicles
+        WHERE operator_id = ${operator.id}::uuid
+          AND active = true
+          AND (
+            (insurance_expires_at IS NOT NULL AND insurance_expires_at <= current_date + 30)
+            OR (road_tax_expires_at IS NOT NULL AND road_tax_expires_at <= current_date + 30)
+            OR (fitness_expires_at IS NOT NULL AND fitness_expires_at <= current_date + 30)
+          )
+        ORDER BY registration_no ASC
+      `,
+    ]);
+    return { notifications, expiringVehicles };
   });
 }
 
@@ -660,7 +744,8 @@ export async function createOperatorTrip(
     segmentFares?: SegmentFareInput[];
   },
 ): Promise<{ id?: string; templateId?: string; routeId: string; fareVersionId: string; createdCount: number }> {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  assertOperatorVerified(operator);
   if (operator.id !== input.operatorId) {
     throw new ForbiddenError("Operator mismatch");
   }
@@ -1341,6 +1426,7 @@ export async function addOperatorStaffMember(
   firebasePhoneReady: boolean;
 }> {
   const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  assertOperatorVerified(operator);
 
   const legacy = input.identifier?.trim() || "";
   const rawEmail = (input.email?.trim() || (legacy.includes("@") ? legacy : "")).toLowerCase();
@@ -1631,7 +1717,7 @@ export async function updateScheduleTemplateDayAssignment(
     busType?: string | null;
   },
 ): Promise<{ ok: true; updatedFutureTrips: number }> {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
   await assertCrewMembers(operator.id, input.driverUserId, input.conductorUserId, false);
 
   const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
@@ -1767,7 +1853,7 @@ export async function activateScheduleTemplate(
   templateId: string,
   published: boolean,
 ): Promise<{ ok: true; published: boolean; activatedTrips: number }> {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
 
   const res = await withDbContext({ role: "authenticated", userId }, async (tx) => {
     const tpls = await tx<{ id: string; days_of_week: number[] }[]>`
@@ -1867,7 +1953,8 @@ export async function createScheduleTemplate(
     daysOfWeek: number[];
   },
 ) {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  assertOperatorVerified(operator);
   const serviceMode: ServiceMode = input.serviceMode ?? "direct_express";
   const config = input.seatConfig ?? { leftCols: 2, rightCols: 2, tiers: [] };
   const layout = input.seatLayout ?? `${config.leftCols}x${config.rightCols}`;
@@ -2484,6 +2571,8 @@ export interface PrintableIssuedTicketDto {
   seat_code: string | null;
   passenger_name: string;
   passenger_phone: string | null;
+  ticket_code?: string | null;
+  unit_price?: number | null;
   verification_token: string;
   used_at: string | null;
   boarding_status: string | null;
@@ -2571,7 +2660,7 @@ async function fetchSealedBookingReceiptTx(
 
   const tickets = await tx<PrintableIssuedTicketDto[]>`
     SELECT
-      id, seat_no, seat_code, passenger_name, passenger_phone,
+      id, seat_no, seat_code, ticket_code, unit_price, passenger_name, passenger_phone,
       verification_token, used_at, boarding_status, disembarked_at
     FROM public.passenger_tickets
     WHERE booking_id = ${bookingId}::uuid
@@ -2583,6 +2672,7 @@ async function fetchSealedBookingReceiptTx(
     total: Number(h.total),
     passenger_tickets: tickets.map((pt) => ({
       ...pt,
+      unit_price: pt.unit_price !== null && pt.unit_price !== undefined ? Number(pt.unit_price) : null,
       verification_token: sealQrToken(pt.verification_token),
     })),
   };
@@ -3104,6 +3194,7 @@ export async function registerOperatorVehicle(
   },
 ) {
   const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  assertOperatorVerified(operator);
   const cfg = input.seatConfig ?? { leftCols: 2, rightCols: 2, tiers: [] };
   const layout = input.seatLayout ?? `${cfg.leftCols}x${cfg.rightCols}`;
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
@@ -3158,13 +3249,20 @@ export async function upsertFmsVehiclePortal(
     initialEngineHours: number;
     serviceIntervalKm: number;
     currentTerminalCode?: string | null | undefined;
+    insuranceIssuedAt?: string | null | undefined;
     insuranceExpiresAt?: string | null | undefined;
+    roadTaxIssuedAt?: string | null | undefined;
+    roadTaxExpiresAt?: string | null | undefined;
+    fitnessIssuedAt?: string | null | undefined;
     fitnessExpiresAt?: string | null | undefined;
     vinChassis?: string | null | undefined;
     notes?: string | null | undefined;
   },
 ): Promise<{ id: string }> {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  if (!operator.approved) {
+    throw new ForbiddenError("Your operator account is frozen until verification documents are approved by Admin.");
+  }
   const dims =
     input.seatLayoutCode === "2x1"
       ? { leftCols: 2, rightCols: 1 }
@@ -3182,14 +3280,21 @@ export async function upsertFmsVehiclePortal(
         operator_id, registration_no, fleet_name, make_model, year_of_manufacture,
         bus_type, seats_total, seat_layout, seat_config,
         current_odometer_km, engine_hours, service_interval_km, last_service_odometer_km,
-        current_terminal_code, insurance_expires_at, fitness_expires_at, vin_chassis, notes
+        current_terminal_code,
+        insurance_issued_at, insurance_expires_at,
+        road_tax_issued_at, road_tax_expires_at,
+        fitness_issued_at, fitness_expires_at,
+        vin_chassis, notes
       )
       VALUES (
         ${operator.id}::uuid, ${plate}, ${plate}, ${input.makeModel}, ${input.yearOfManufacture ?? null},
         ${input.busType || input.makeModel}, ${input.seatCapacity}, ${input.seatLayoutCode}, ${seatConfigJson}::text::jsonb,
         ${input.initialOdometerKm}, ${input.initialEngineHours}, ${input.serviceIntervalKm}, ${input.initialOdometerKm},
-        ${input.currentTerminalCode ?? null}, ${input.insuranceExpiresAt || null}::date,
-        ${input.fitnessExpiresAt || null}::date, ${input.vinChassis ?? null}, ${input.notes ?? null}
+        ${input.currentTerminalCode ?? null},
+        ${input.insuranceIssuedAt || null}::date, ${input.insuranceExpiresAt || null}::date,
+        ${input.roadTaxIssuedAt || null}::date, ${input.roadTaxExpiresAt || null}::date,
+        ${input.fitnessIssuedAt || null}::date, ${input.fitnessExpiresAt || null}::date,
+        ${input.vinChassis ?? null}, ${input.notes ?? null}
       )
       ON CONFLICT (operator_id, upper(trim(registration_no))) DO UPDATE
       SET make_model = EXCLUDED.make_model,
@@ -3200,7 +3305,11 @@ export async function upsertFmsVehiclePortal(
           seat_config = EXCLUDED.seat_config,
           service_interval_km = EXCLUDED.service_interval_km,
           current_terminal_code = EXCLUDED.current_terminal_code,
+          insurance_issued_at = EXCLUDED.insurance_issued_at,
           insurance_expires_at = EXCLUDED.insurance_expires_at,
+          road_tax_issued_at = EXCLUDED.road_tax_issued_at,
+          road_tax_expires_at = EXCLUDED.road_tax_expires_at,
+          fitness_issued_at = EXCLUDED.fitness_issued_at,
           fitness_expires_at = EXCLUDED.fitness_expires_at,
           vin_chassis = EXCLUDED.vin_chassis,
           notes = EXCLUDED.notes,
@@ -3215,12 +3324,13 @@ export async function previewBulkFmsPortal(
   userId: string,
   input: { fileName: string; base64Content: string },
 ) {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
   return previewBulkFleetFile(userId, operator.id, input);
 }
 
 export async function commitBulkFmsPortal(userId: string, rows: BulkVehiclePreviewRow[]) {
-  const { operator } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator } = await requireWebPortalRole(userId, ["owner"]);
+  assertOperatorVerified(operator);
   return commitBulkFleetRows(userId, operator.id, rows);
 }
 
@@ -3229,7 +3339,7 @@ export async function overrideFmsVehicleStatusPortal(
   vehicleId: string,
   input: { toStatus: FleetVehicleStatus; reasonCode: string; notes?: string },
 ) {
-  const { operator, role } = await requireWebPortalRole(userId, ["owner", "dispatcher"]);
+  const { operator, role } = await requireWebPortalRole(userId, ["owner"]);
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     const vRows = await tx<{ registration_no: string; fleet_status: string; current_odometer_km: string | number }[]>`
       SELECT registration_no, fleet_status, current_odometer_km FROM public.vehicles

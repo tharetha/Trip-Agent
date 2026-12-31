@@ -100,7 +100,9 @@ export interface TicketDetailsDto {
       seat_code: string | null;
       passenger_name: string;
       passenger_phone: string | null;
-      verification_token: string;
+      ticket_code?: string | null;
+  unit_price?: number | null;
+  verification_token: string;
       issued_at: string;
       used_at: string | null;
       used_by: string | null;
@@ -418,7 +420,8 @@ export async function getTicketDetails(
       isCancelled
         ? Promise.resolve([] as NonNullable<TicketDetailsDto["booking"]>["passenger_tickets"])
         : tx<NonNullable<TicketDetailsDto["booking"]>["passenger_tickets"]>`
-            SELECT id, booking_id, trip_id, seat_no, seat_code, passenger_name, passenger_phone,
+            SELECT id, booking_id, trip_id, seat_no, seat_code, ticket_code, unit_price,
+                   passenger_name, passenger_phone,
                    verification_token, issued_at, used_at, used_by,
                    pickup_stop_sequence, dropoff_stop_sequence, boarding_status,
                    boarded_at, disembarked_at
@@ -452,6 +455,7 @@ export async function getTicketDetails(
         hold_expires_at: isCancelled ? null : (bookingRow.hold_expires_at ?? null),
         passenger_tickets: passengerTickets.map((pt) => ({
           ...pt,
+          unit_price: pt.unit_price !== null && pt.unit_price !== undefined ? Number(pt.unit_price) : null,
           // Seal raw bearer token into AES-256-GCM + Ed25519 opaque QR payload
           verification_token: sealQrToken(pt.verification_token),
         })),

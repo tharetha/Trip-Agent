@@ -47,7 +47,22 @@ export const Route = createFileRoute("/_authenticated/my-trips")({
 
 function MyTrips() {
   const { user } = useSession();
-  const isOperatorPortal = user?.operatorRole === "owner" || user?.operatorRole === "dispatcher";
+  const isOperatorPortal = user?.operatorRole === "owner";
+  const isCrewRole =
+    user?.operatorRole === "dispatcher" ||
+    user?.operatorRole === "driver" ||
+    user?.operatorRole === "conductor";
+  if (isCrewRole) {
+    return (
+      <main className="mx-auto max-w-lg px-4 py-16 text-center">
+        <h1 className="text-2xl font-semibold">Crew App Account ({user?.operatorRole})</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Dispatcher, Driver, and Conductor accounts are restricted to the{" "}
+          <strong>Trip Agent Crew App</strong>.
+        </p>
+      </main>
+    );
+  }
   if (isOperatorPortal) {
     return <OperatorActiveRoutesView />;
   }

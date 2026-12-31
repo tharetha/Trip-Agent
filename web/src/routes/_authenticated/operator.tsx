@@ -34,6 +34,7 @@ import {
   type SeatTierConfig,
 } from "@/lib/bus";
 import { Button } from "@/components/ui/button";
+import { VerifiedBadge } from "@shared/components/VerifiedBadge";
 import {
   OperatorDocUploads,
   readFileAsDataUrl,
@@ -76,23 +77,24 @@ function Operator() {
   const op = me.data?.operator;
   const role = me.data?.role;
 
-  if (op && (role === "driver" || role === "conductor")) {
+  if (op && (role === "dispatcher" || role === "driver" || role === "conductor")) {
     return (
       <main className="mx-auto max-w-xl px-4 py-16 text-center">
-        <h1 className="text-3xl font-semibold">Mobile crew account ({role})</h1>
-        <p className="mt-3 text-sm text-muted-foreground">
-          The Owner & Dispatcher portal is reserved for company owners and dispatchers. Use the
-          dedicated Trip Agent Mobile App or the ticket verification tool for your shift.
-        </p>
-        <div className="mt-6 flex flex-wrap justify-center gap-3">
-          <Button asChild>
-            <Link to="/verify">
-              <ScanLine className="size-4" /> Open QR verification
-            </Link>
-          </Button>
-          <Button variant="outline" onClick={signOut}>
-            Sign out
-          </Button>
+        <div className="rounded-2xl border border-amber-500/40 bg-card p-8 shadow-sm">
+          <Lock className="mx-auto mb-3 size-10 text-amber-600" />
+          <h1 className="text-3xl font-semibold">Crew App account ({role})</h1>
+          <p className="mt-3 text-sm text-muted-foreground">
+            The <strong>Operator Web Portal</strong> is strictly for bus company{" "}
+            <strong>Owners</strong>.{" "}
+            {role === "dispatcher"
+              ? "Dispatchers must sign in on the Trip Agent Crew App to manage departures, cash payments, walk-in bookings, parcels, and alerts."
+              : "Drivers and Conductors must sign in on the Trip Agent Crew App for trip operations, GPS tracking, and QR boarding."}
+          </p>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button variant="outline" onClick={signOut}>
+              Sign out &amp; switch account
+            </Button>
+          </div>
         </div>
       </main>
     );
@@ -110,7 +112,10 @@ function Operator() {
             />
           )}
           <div>
-            <h1 className="text-3xl font-semibold">{op ? op.name : "Operator dashboard"}</h1>
+            <h1 className="flex flex-wrap items-center gap-2 text-3xl font-semibold">
+              <span>{op ? op.name : "Operator dashboard"}</span>
+              {op?.approved && <VerifiedBadge size="md" />}
+            </h1>
             {op && (
               <p
                 className={`text-sm ${op.approved ? "text-muted-foreground" : "font-bold text-destructive"
@@ -118,7 +123,9 @@ function Operator() {
               >
                 {op.approved
                   ? `Approved · ${role === "owner" ? "Owner Web Portal" : "Dispatcher Scoped Portal"}`
-                  : "Waiting for approval — upload your company logo & legal PDFs below"}
+                  : op.frozen_reason === "kyc_expired"
+                    ? "Account frozen (Re-KYC required) — renew expired document(s) below to reactivate"
+                    : "Account frozen pending Admin verification — upload your company logo & legal PDFs below"}
               </p>
             )}
           </div>
@@ -147,12 +154,22 @@ function Operator() {
           </button>
         </div>
       </div>
-      {op && role ? (
+      {op && role === "owner" ? (
         <>
-          {!op.approved && role === "owner" && (
-            <PendingVerificationDocsPanel onUpdated={() => qc.invalidateQueries({ queryKey: ["op-me"] })} />
+          {!op.approved && (
+            <PendingVerificationDocsPanel
+              frozenReason={op.frozen_reason ?? null}
+              approved={false}
+              onUpdated={() => qc.invalidateQueries({ queryKey: ["op-me"] })}
+            />
           )}
-          <Dashboard operatorId={op.id} role={role as "owner" | "dispatcher"} />
+          <Dashboard
+            operatorId={op.id}
+            role="owner"
+            frozen={!op.approved}
+            frozenReason={op.frozen_reason ?? null}
+            onDocsUpdated={() => qc.invalidateQueries({ queryKey: ["op-me"] })}
+          />
         </>
       ) : (
         <Register onDone={() => qc.invalidateQueries({ queryKey: ["op-me"] })} />
@@ -169,17 +186,28 @@ const DOC_PRESET_LABELS = [
   "Director NRC / Business Permit",
 ] as const;
 
-function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) {
+function PendingVerificationDocsPanel({
+  onUpdated,
+  frozenReason,
+  approved = false,
+}: {
+  onUpdated: () => void;
+  frozenReason?: string | null;
+  approved?: boolean;
+}) {
   const qc = useQueryClient();
   const [docLabel, setDocLabel] = useState<string>(DOC_PRESET_LABELS[0]);
+  const [docExpiresAt, setDocExpiresAt] = useState<string>("");
   const [pdfDrag, setPdfDrag] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [replacingId, setReplacingId] = useState<string | null>(null);
 
   const docsQ = useQuery({
     queryKey: ["op-own-docs"],
     queryFn: () => operatorService.listDocuments(),
   });
   const docs = docsQ.data ?? [];
+  const approvedCount = docs.filter((d) => d.status === "approved").length;
 
   async function onPickLogo(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -202,11 +230,40 @@ function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) 
     }
   }
 
+  async function handleReplaceDoc(docId: string, label: string, file: File) {
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      toast.error("Only PDF files are allowed.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("PDF must be 5 MB or smaller.");
+      return;
+    }
+    setReplacingId(docId);
+    try {
+      const fileBase64 = await readFileAsDataUrl(file);
+      await operatorService.replaceDocument(docId, {
+        docLabel: label,
+        fileName: file.name,
+        mimeType: "application/pdf",
+        fileBase64,
+        expiresAt: docExpiresAt || null,
+      });
+      toast.success(`Re-uploaded "${label}" for Admin re-review. Already approved documents remain approved.`);
+      qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+      onUpdated();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not re-upload PDF");
+    } finally {
+      setReplacingId(null);
+    }
+  }
+
   async function uploadPdfFiles(fileList: FileList | File[]) {
     const incoming = Array.from(fileList);
     const remaining = 5 - docs.length;
     if (remaining <= 0) {
-      toast.error("Maximum of 5 legal PDF documents reached.");
+      toast.error("Maximum of 5 legal PDF documents reached. Use Re-upload on a rejected/expired document.");
       return;
     }
     setBusy(true);
@@ -230,12 +287,14 @@ function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) 
           fileName: file.name,
           mimeType: "application/pdf",
           fileBase64,
+          expiresAt: docExpiresAt || null,
         });
         uploaded += 1;
       }
       if (uploaded > 0) {
         toast.success(`Uploaded ${uploaded} PDF(s) for Admin review.`);
         qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+        onUpdated();
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not upload PDF");
@@ -244,16 +303,32 @@ function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) 
     }
   }
 
+  const isExpiredFreeze = !approved && frozenReason === "kyc_expired";
+
   return (
-    <section className="mt-6 space-y-3 rounded-2xl border border-amber-500/40 bg-amber-50/70 p-4 text-xs">
+    <section
+      className={`mt-6 space-y-3 rounded-2xl border p-4 text-xs ${isExpiredFreeze
+        ? "border-destructive/50 bg-destructive/10"
+        : approved
+          ? "border-border bg-card"
+          : "border-amber-500/40 bg-amber-50/70"
+        }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="font-bold text-amber-950">
-            Account Verification Documents ({docs.length}/5 PDF)
+          <p className={`text-sm font-bold ${isExpiredFreeze ? "text-destructive" : approved ? "text-foreground" : "text-amber-950"}`}>
+            {isExpiredFreeze
+              ? "Account Frozen — Re-KYC Required"
+              : approved
+                ? `Verification Documents (${approvedCount}/${docs.length} approved)`
+                : `Account Frozen Pending Verification (${approvedCount}/${docs.length} approved · ${docs.length}/5 PDF)`}
           </p>
-          <p className="text-amber-900">
-            Upload your company logo and legal PDFs so the Trip Agent Admin Command Center can
-            verify and activate your account.
+          <p className={isExpiredFreeze ? "text-destructive/90" : approved ? "text-muted-foreground" : "text-amber-900"}>
+            {isExpiredFreeze
+              ? "One or more compliance documents have expired. Re-upload updated PDF(s) below so Admin can re-verify and unlock your account."
+              : approved
+                ? "Your account is active. You can monitor document expiry dates and update your company logo here."
+                : "Creating trips, adding crew, and registering buses are locked until Admin verifies all uploaded documents. Already-approved documents stay approved if another document is rejected."}
           </p>
         </div>
         <label className="cursor-pointer rounded-xl border border-amber-700/30 bg-white px-3 py-1.5 font-semibold text-amber-950">
@@ -262,71 +337,136 @@ function PendingVerificationDocsPanel({ onUpdated }: { onUpdated: () => void }) 
         </label>
       </div>
 
-      <input
-        value={docLabel}
-        onChange={(e) => setDocLabel(e.target.value)}
-        placeholder="Document label (e.g. PACRA Certificate)"
-        className="input bg-white text-xs"
-      />
-      <label
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (docs.length < 5 && !busy) setPdfDrag(true);
-        }}
-        onDragLeave={() => setPdfDrag(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setPdfDrag(false);
-          void uploadPdfFiles(e.dataTransfer.files);
-        }}
-        className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed bg-white px-4 py-4 text-center transition ${
-          docs.length >= 5 || busy
-            ? "pointer-events-none opacity-50"
-            : pdfDrag
-              ? "cursor-pointer border-primary bg-primary/5"
-              : "cursor-pointer border-amber-700/30 hover:border-primary"
-        }`}
-      >
-        <span className="font-bold text-amber-950">
-          {docs.length >= 5 ? "Maximum 5 PDFs uploaded" : "Drag & drop PDF(s) here or click to browse"}
-        </span>
-        <span className="mt-0.5 text-[11px] text-muted-foreground">PDF only · max 5 MB per file</span>
-        <input
-          type="file"
-          accept="application/pdf,.pdf"
-          multiple
-          disabled={docs.length >= 5 || busy}
-          onChange={(e) => {
-            if (e.target.files) void uploadPdfFiles(e.target.files);
-            e.target.value = "";
-          }}
-          className="hidden"
-        />
-      </label>
+      {docs.length < 5 && (
+        <>
+          <div className="grid gap-2 sm:grid-cols-[1fr_200px]">
+            <input
+              value={docLabel}
+              onChange={(e) => setDocLabel(e.target.value)}
+              placeholder="Document label (e.g. PACRA Certificate)"
+              className="input bg-white text-xs"
+            />
+            <input
+              type="date"
+              value={docExpiresAt}
+              onChange={(e) => setDocExpiresAt(e.target.value)}
+              title="Optional document expiry date"
+              className="input bg-white text-xs"
+            />
+          </div>
+          <label
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (docs.length < 5 && !busy) setPdfDrag(true);
+            }}
+            onDragLeave={() => setPdfDrag(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setPdfDrag(false);
+              void uploadPdfFiles(e.dataTransfer.files);
+            }}
+            className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed bg-white px-4 py-4 text-center transition ${busy
+              ? "pointer-events-none opacity-50"
+              : pdfDrag
+                ? "cursor-pointer border-primary bg-primary/5"
+                : "cursor-pointer border-amber-700/30 hover:border-primary"
+              }`}
+          >
+            <span className="font-bold text-amber-950">
+              Drag &amp; drop PDF(s) here or click to browse
+            </span>
+            <span className="mt-0.5 text-[11px] text-muted-foreground">
+              PDF only · max 5 MB per file · up to 5 documents
+            </span>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              multiple
+              disabled={busy}
+              onChange={(e) => {
+                if (e.target.files) void uploadPdfFiles(e.target.files);
+                e.target.value = "";
+              }}
+              className="hidden"
+            />
+          </label>
+        </>
+      )}
 
       {docs.length > 0 && (
-        <ul className="space-y-1.5">
-          {docs.map((d) => (
-            <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2">
-              <span>
-                <strong>{d.doc_label}</strong> · {d.file_name} ({(d.size_bytes / 1024).toFixed(0)} KB) ·{" "}
-                <span className="font-bold uppercase">{d.status}</span>
-                {d.admin_notes ? ` — ${d.admin_notes}` : ""}
-              </span>
-              {d.status !== "approved" && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await operatorService.deleteDocument(d.id);
-                    qc.invalidateQueries({ queryKey: ["op-own-docs"] });
-                  }}
-                  className="text-[11px] font-semibold text-destructive underline"
-                >
-                  Remove
-                </button>
-              )}
-            </li>
-          ))}
+        <ul className="space-y-2">
+          {docs.map((d) => {
+            const isBad = d.status === "rejected" || d.status === "expired";
+            const isGood = d.status === "approved";
+            return (
+              <li
+                key={d.id}
+                className={`space-y-1.5 rounded-lg border bg-white px-3 py-2.5 ${isBad ? "border-destructive/50" : isGood ? "border-emerald-500/40" : ""
+                  }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-foreground">{d.doc_label}</strong>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${isGood
+                        ? "bg-emerald-600 text-white"
+                        : isBad
+                          ? "bg-destructive text-destructive-foreground"
+                          : "bg-amber-200 text-amber-950"
+                        }`}
+                    >
+                      {d.status === "approved"
+                        ? "✓ Approved"
+                        : d.status === "rejected"
+                          ? "Rejected"
+                          : d.status === "expired"
+                            ? "Expired"
+                            : "Pending Review"}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {d.file_name} ({(d.size_bytes / 1024).toFixed(0)} KB)
+                      {d.expires_at ? ` · Expires ${d.expires_at}` : ""}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {isBad && (
+                      <label className="cursor-pointer rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-primary-foreground">
+                        {replacingId === d.id ? "Uploading…" : "Re-upload PDF"}
+                        <input
+                          type="file"
+                          accept="application/pdf,.pdf"
+                          disabled={replacingId === d.id}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) void handleReplaceDoc(d.id, d.doc_label, f);
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                    {d.status === "pending" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await operatorService.deleteDocument(d.id);
+                          qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+                        }}
+                        className="text-[11px] font-semibold text-destructive underline"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {isBad && d.admin_notes && (
+                  <p className="rounded bg-destructive/10 px-2.5 py-1.5 text-[11px] text-destructive">
+                    <strong>Reason:</strong> {d.admin_notes}
+                  </p>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -370,8 +510,9 @@ function Register({ onDone }: { onDone: () => void }) {
       <div>
         <h2 className="text-xl font-semibold">Register your bus company</h2>
         <p className="mt-1 text-xs text-muted-foreground">
-          Enter your business details, TPIN, company logo, and up to 5 legal/business PDF documents
-          for verification in the Admin Command Center.
+          Enter your business details and TPIN. Uploading your company logo and up to 5 legal PDF
+          documents is <strong>optional at signup</strong> — you can upload them later inside your
+          dashboard, though your account will stay frozen until Admin verifies them.
         </p>
       </div>
 
@@ -401,9 +542,21 @@ function Register({ onDone }: { onDone: () => void }) {
   );
 }
 
-type DashTab = "today" | "bookings" | "trips" | "new" | "templates" | "team" | "ledger" | "parcels";
+type DashTab = "today" | "bookings" | "trips" | "new" | "templates" | "team" | "ledger" | "parcels" | "docs";
 
-function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "dispatcher" }) {
+function Dashboard({
+  operatorId,
+  role,
+  frozen = false,
+  frozenReason = null,
+  onDocsUpdated,
+}: {
+  operatorId: string;
+  role: "owner" | "dispatcher";
+  frozen?: boolean;
+  frozenReason?: string | null;
+  onDocsUpdated?: () => void;
+}) {
   const [tab, setTab] = useState<DashTab>("today");
   const [expandedDayKey, setExpandedDayKey] = useState<string | null>(null);
   const [focusedTripId, setFocusedTripId] = useState<string | null>(null);
@@ -433,6 +586,12 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
   const vehiclesQ = useQuery({
     queryKey: ["op-fms-vehicles", operatorId],
     queryFn: () => operatorService.listFmsVehicles(),
+  });
+
+  const complianceQ = useQuery({
+    queryKey: ["operator-compliance-alerts", operatorId],
+    refetchInterval: 60_000,
+    queryFn: () => operatorService.getComplianceAlerts(),
   });
 
   const trips = dashboard.data?.trips ?? [];
@@ -490,17 +649,18 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
         ["today", "Today's departures"],
         ["bookings", "Bookings"],
         ["trips", "All trips & dispatch"],
-        ["new", "+ New trip"],
+        ["new", frozen ? "🔒 + New trip" : "+ New trip"],
         ["templates", "Schedules"],
         ["parcels", "Parcels"],
         ["team", "Team"],
         ["ledger", "Reconciliation"],
+        ["docs", "Verification Docs"],
       ]
       : [
         ["today", "Today's departures"],
         ["bookings", "Bookings"],
         ["trips", "All trips & dispatch"],
-        ["new", "+ New trip"],
+        ["new", frozen ? "🔒 + New trip" : "+ New trip"],
         ["templates", "Schedules"],
         ["parcels", "Parcels"],
       ];
@@ -524,11 +684,10 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
             <button
               type="button"
               onClick={() => setShowAlertsDrawer((v) => !v)}
-              className={`relative inline-flex size-10 items-center justify-center rounded-full border transition ${
-                unreadAlerts > 0
-                  ? "border-destructive/50 bg-destructive/10 text-destructive"
-                  : "bg-background text-muted-foreground hover:text-foreground"
-              }`}
+              className={`relative inline-flex size-10 items-center justify-center rounded-full border transition ${unreadAlerts > 0
+                ? "border-destructive/50 bg-destructive/10 text-destructive"
+                : "bg-background text-muted-foreground hover:text-foreground"
+                }`}
               aria-label="Toggle message alerts"
             >
               <Bell className={`size-5 ${unreadAlerts > 0 ? "animate-pulse" : ""}`} />
@@ -638,13 +797,12 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
                 {(alertsQ.data?.recentMessages ?? []).map((m) => (
                   <div
                     key={m.id}
-                    className={`flex flex-wrap items-start justify-between gap-2 rounded-xl border p-3 text-xs ${
-                      m.message_kind === "emergency" ||
+                    className={`flex flex-wrap items-start justify-between gap-2 rounded-xl border p-3 text-xs ${m.message_kind === "emergency" ||
                       m.message_kind === "breakdown" ||
                       m.message_kind === "unauthorized_stop"
-                        ? "border-destructive/40 bg-destructive/5"
-                        : "bg-background"
-                    }`}
+                      ? "border-destructive/40 bg-destructive/5"
+                      : "bg-background"
+                      }`}
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
                       <p className="font-bold">
@@ -688,6 +846,20 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
         )}
       </div>
 
+      {(complianceQ.data?.expiringVehicles.length ?? 0) > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/50 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+          <p>
+            <strong>Compliance Reminder:</strong>{" "}
+            {complianceQ.data!.expiringVehicles.length} bus
+            {complianceQ.data!.expiringVehicles.length === 1 ? " has" : "es have"} Insurance, Road
+            Tax, or Fitness expiring within 30 days (or already expired).
+          </p>
+          <Link to="/buses" className="font-bold text-primary underline">
+            Review fleet docs →
+          </Link>
+        </div>
+      )}
+
       <div className="mt-6 grid gap-3 sm:grid-cols-4">
         <Stat k="Seats sold" v={String(active.reduce((s, b) => s + b.seats, 0))} />
         <Stat k="Confirmed revenue" v={kwacha(revenue)} />
@@ -708,39 +880,77 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
         ))}
       </div>
 
-      {tab === "new" && (
-        <NewTrip
-          operatorId={operatorId}
-          role={role}
-          drivers={drivers}
-          conductors={conductors}
-          dispatchers={dispatchers}
-          vehicles={vehiclesQ.data ?? []}
-          onGoToTeam={() => setTab("team")}
-          onDone={(msg, targetTab) => {
-            if (msg) toast.success(msg);
-            refresh();
-            setTab(targetTab ?? "trips");
+      {tab === "new" &&
+        (frozen ? (
+          <div className="mt-6 rounded-2xl border border-destructive/40 bg-destructive/5 p-6 text-sm">
+            <p className="flex items-center gap-2 font-bold text-destructive">
+              <Lock className="size-4" /> Account frozen — trip creation disabled
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              {frozenReason === "kyc_expired"
+                ? "One or more operator compliance documents have expired. Re-upload them above so Admin can re-verify your account."
+                : "Upload your legal PDF documents above and wait for Admin Command Center verification before creating trips, adding staff, or onboarding buses."}
+            </p>
+          </div>
+        ) : (
+          <NewTrip
+            operatorId={operatorId}
+            role={role}
+            drivers={drivers}
+            conductors={conductors}
+            dispatchers={dispatchers}
+            vehicles={vehiclesQ.data ?? []}
+            onGoToTeam={() => setTab("team")}
+            onDone={(msg, targetTab) => {
+              if (msg) toast.success(msg);
+              refresh();
+              setTab(targetTab ?? "trips");
+            }}
+          />
+        ))}
+
+      {tab === "templates" &&
+        (frozen ? (
+          <div className="mt-6 rounded-2xl border border-destructive/40 bg-destructive/5 p-6 text-sm">
+            <p className="flex items-center gap-2 font-bold text-destructive">
+              <Lock className="size-4" /> Account frozen — schedules disabled until verified
+            </p>
+          </div>
+        ) : (
+          <ScheduleTemplatesPanel
+            drivers={drivers}
+            conductors={conductors}
+            dispatchers={dispatchers}
+            vehicles={vehiclesQ.data ?? []}
+            trips={trips}
+            focusedTripId={focusedTripId}
+            onClearFocusedTrip={() => setFocusedTripId(null)}
+            onUpdateTrip={updTrip}
+            onGenerated={refresh}
+          />
+        ))}
+
+      {tab === "team" &&
+        role === "owner" &&
+        (frozen ? (
+          <div className="mt-6 rounded-2xl border border-destructive/40 bg-destructive/5 p-6 text-sm">
+            <p className="flex items-center gap-2 font-bold text-destructive">
+              <Lock className="size-4" /> Account frozen — adding team members disabled until verified
+            </p>
+          </div>
+        ) : (
+          <TeamPanel staff={staffQ.data ?? []} onChanged={refresh} />
+        ))}
+
+      {tab === "docs" && role === "owner" && (
+        <PendingVerificationDocsPanel
+          approved={!frozen}
+          frozenReason={frozenReason}
+          onUpdated={() => {
+            qc.invalidateQueries({ queryKey: ["op-own-docs"] });
+            onDocsUpdated?.();
           }}
         />
-      )}
-
-      {tab === "templates" && (
-        <ScheduleTemplatesPanel
-          drivers={drivers}
-          conductors={conductors}
-          dispatchers={dispatchers}
-          vehicles={vehiclesQ.data ?? []}
-          trips={trips}
-          focusedTripId={focusedTripId}
-          onClearFocusedTrip={() => setFocusedTripId(null)}
-          onUpdateTrip={updTrip}
-          onGenerated={refresh}
-        />
-      )}
-
-      {tab === "team" && role === "owner" && (
-        <TeamPanel staff={staffQ.data ?? []} onChanged={refresh} />
       )}
 
       {tab === "ledger" && role === "owner" && <ReconciliationPanel />}
@@ -988,9 +1198,8 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
             return (
               <article
                 key={b.id}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4 ${
-                  isCancelled ? "border-destructive/40 bg-destructive/5" : ""
-                }`}
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card p-4 ${isCancelled ? "border-destructive/40 bg-destructive/5" : ""
+                  }`}
               >
                 <div>
                   <p className="font-semibold">
@@ -999,11 +1208,10 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
                       {b.phone}
                     </a>{" "}
                     <span
-                      className={`ml-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                        b.booking_channel === "dispatcher_booth"
-                          ? "bg-primary/10 text-primary"
-                          : "bg-secondary text-muted-foreground"
-                      }`}
+                      className={`ml-1 inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${b.booking_channel === "dispatcher_booth"
+                        ? "bg-primary/10 text-primary"
+                        : "bg-secondary text-muted-foreground"
+                        }`}
                     >
                       {b.booking_channel === "dispatcher_booth" ? "Dispatcher Booth" : "Online"}
                     </span>
@@ -1036,9 +1244,9 @@ function Dashboard({ operatorId, role }: { operatorId: string; role: "owner" | "
                   ) : (
                     <>
                       {b.payment_method === "cash" &&
-                      b.payment_status === "pending" &&
-                      role === "owner" &&
-                      dispatchers.length > 0 ? (
+                        b.payment_status === "pending" &&
+                        role === "owner" &&
+                        dispatchers.length > 0 ? (
                         <span
                           className="rounded-xl border border-amber-500/40 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900"
                           title="Cash at boarding payments are verified directly by your Dispatcher in the Crew App"
@@ -1525,9 +1733,8 @@ function TeamPanel({
           return (
             <div
               key={m.user_id}
-              className={`rounded-2xl border bg-card p-4 text-sm transition ${
-                isActive ? "" : "border-amber-500/40 bg-amber-50/30 opacity-85"
-              }`}
+              className={`rounded-2xl border bg-card p-4 text-sm transition ${isActive ? "" : "border-amber-500/40 bg-amber-50/30 opacity-85"
+                }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
@@ -1537,11 +1744,10 @@ function TeamPanel({
                       {m.role}
                     </span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase ${
-                        isActive
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-amber-100 text-amber-900"
-                      }`}
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase ${isActive
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-900"
+                        }`}
                     >
                       {isActive ? "Active" : "Inactive / Leave"}
                     </span>
@@ -1589,11 +1795,10 @@ function TeamPanel({
                           );
                         }
                       }}
-                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
-                        isActive
-                          ? "border-amber-500/50 text-amber-900 hover:bg-amber-50"
-                          : "border-emerald-500/50 text-emerald-800 hover:bg-emerald-50"
-                      }`}
+                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${isActive
+                        ? "border-amber-500/50 text-amber-900 hover:bg-amber-50"
+                        : "border-emerald-500/50 text-emerald-800 hover:bg-emerald-50"
+                        }`}
                     >
                       {isActive ? "Mark Leave / Inactive" : "Reactivate"}
                     </button>
@@ -1627,13 +1832,12 @@ function TeamPanel({
                       {recDays > 0 ? ` · ${recDays} recurring day${recDays === 1 ? "" : "s"}` : ""}
                     </span>
                     <span
-                      className={`font-bold ${
-                        hours >= 45
-                          ? "text-destructive"
-                          : hours >= 32
-                            ? "text-amber-700"
-                            : "text-emerald-700"
-                      }`}
+                      className={`font-bold ${hours >= 45
+                        ? "text-destructive"
+                        : hours >= 32
+                          ? "text-amber-700"
+                          : "text-emerald-700"
+                        }`}
                     >
                       {hours >= 45 ? "High load" : hours >= 32 ? "Moderate" : "Available"}
                     </span>
@@ -2229,8 +2433,8 @@ function ScheduleTemplatesPanel({
                     </p>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${tpl.published
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-amber-100 text-amber-800"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : "bg-amber-100 text-amber-800"
                         }`}
                     >
                       {tpl.published ? "ACTIVE (Live)" : "DRAFT (Assign weekdays & activate)"}
@@ -2252,8 +2456,8 @@ function ScheduleTemplatesPanel({
                     type="button"
                     onClick={() => toggleActivate(tpl)}
                     className={`rounded-xl px-4 py-2 text-xs font-bold ${tpl.published
-                        ? "border bg-background text-foreground"
-                        : "bg-primary text-primary-foreground"
+                      ? "border bg-background text-foreground"
+                      : "bg-primary text-primary-foreground"
                       }`}
                   >
                     {tpl.published ? "Pause Schedule" : "Flag Active (Publish)"}
@@ -2340,9 +2544,8 @@ function ScheduleTemplatesPanel({
                               dayName: wd.name,
                             })
                           }
-                          className={`input flex w-full items-center justify-between gap-2 text-left transition hover:border-primary ${
-                            draft.busName ? "font-semibold text-foreground" : "text-muted-foreground"
-                          }`}
+                          className={`input flex w-full items-center justify-between gap-2 text-left transition hover:border-primary ${draft.busName ? "font-semibold text-foreground" : "text-muted-foreground"
+                            }`}
                         >
                           <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
                             <BusFront className="size-3.5 shrink-0 text-primary" />
@@ -2557,11 +2760,10 @@ function BusPickerModal({
               key={key}
               type="button"
               onClick={() => setFilter(key)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${
-                filter === key
-                  ? "border-primary bg-primary text-primary-foreground"
-                  : "bg-background text-muted-foreground hover:border-primary/50"
-              }`}
+              className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${filter === key
+                ? "border-primary bg-primary text-primary-foreground"
+                : "bg-background text-muted-foreground hover:border-primary/50"
+                }`}
             >
               {label}
             </button>
@@ -2627,13 +2829,12 @@ function BusPickerModal({
                     type="button"
                     disabled={isBlocked}
                     onClick={() => onSelect(bus)}
-                    className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition ${
-                      isSelected
-                        ? "border-2 border-primary bg-primary/5 ring-2 ring-primary/20"
-                        : isBlocked
-                          ? "cursor-not-allowed bg-muted/40 opacity-70"
-                          : "bg-background hover:border-primary hover:bg-primary/5 hover:shadow-md"
-                    }`}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 text-left transition ${isSelected
+                      ? "border-2 border-primary bg-primary/5 ring-2 ring-primary/20"
+                      : isBlocked
+                        ? "cursor-not-allowed bg-muted/40 opacity-70"
+                        : "bg-background hover:border-primary hover:bg-primary/5 hover:shadow-md"
+                      }`}
                   >
                     <div className="space-y-2">
                       <div className="flex items-start justify-between gap-2">
@@ -2679,11 +2880,10 @@ function BusPickerModal({
 
                       {bus.window_conflict_reason ? (
                         <p
-                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${
-                            isMaint
-                              ? "bg-destructive/10 text-destructive"
-                              : "bg-amber-50 text-amber-900"
-                          }`}
+                          className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium ${isMaint
+                            ? "bg-destructive/10 text-destructive"
+                            : "bg-amber-50 text-amber-900"
+                            }`}
                         >
                           {bus.window_conflict_reason}
                         </p>
@@ -2703,13 +2903,12 @@ function BusPickerModal({
                       </div>
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                         <div
-                          className={`h-full ${
-                            svcPct >= 90
-                              ? "bg-destructive"
-                              : svcPct >= 70
-                                ? "bg-amber-500"
-                                : "bg-primary"
-                          }`}
+                          className={`h-full ${svcPct >= 90
+                            ? "bg-destructive"
+                            : svcPct >= 70
+                              ? "bg-amber-500"
+                              : "bg-primary"
+                            }`}
                           style={{ width: `${svcPct}%` }}
                         />
                       </div>
@@ -2823,11 +3022,10 @@ function ReconciliationPanel() {
                 <td className="p-3">{e.passenger_name}</td>
                 <td className="p-3">
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                      e.booking_channel === "dispatcher_booth"
-                        ? "bg-primary/10 text-primary"
-                        : "bg-secondary text-muted-foreground"
-                    }`}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${e.booking_channel === "dispatcher_booth"
+                      ? "bg-primary/10 text-primary"
+                      : "bg-secondary text-muted-foreground"
+                      }`}
                   >
                     {e.booking_channel === "dispatcher_booth"
                       ? `Booth${e.booked_by_name ? ` (${e.booked_by_name})` : ""}`
@@ -4017,7 +4215,7 @@ function NewTrip({
 
 
 // DEPRECATED  CODE
-// 
+//
 // import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 // import { useQuery, useQueryClient } from "@tanstack/react-query";
 // import { useState } from "react";

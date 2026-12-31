@@ -32,7 +32,7 @@ export function createApp() {
         return allowedOrigins.includes(origin) ? origin : "";
       },
       allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "X-Client-Platform"],
+      allowHeaders: ["Content-Type", "Authorization", "X-Client-Platform", "X-TripAgent-App"],
       credentials: true,
       maxAge: 86400,
     }),

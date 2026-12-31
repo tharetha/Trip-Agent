@@ -43,7 +43,7 @@ export async function listOperators(userId: string, page = 0, limit = 50) {
     await assertAdmin(tx, userId);
     return tx`
       SELECT
-        o.id, o.name, o.phone, o.tpin, o.approved, o.created_at, o.logo_data_url,
+        o.id, o.name, o.phone, o.tpin, o.approved, o.frozen_reason, o.created_at, o.logo_data_url,
         coalesce((SELECT count(*)::int FROM public.trips t WHERE t.operator_id = o.id), 0) AS trip_count,
         coalesce((SELECT count(*)::int FROM public.operator_members m WHERE m.operator_id = o.id), 0) AS staff_count,
         coalesce((SELECT round(avg(r.rating)::numeric, 1) FROM public.trip_ratings r WHERE r.operator_id = o.id), null) AS rating_avg,
@@ -57,6 +57,7 @@ export async function listOperators(userId: string, page = 0, limit = 50) {
                 'size_bytes', d.size_bytes,
                 'status', d.status,
                 'admin_notes', d.admin_notes,
+                'expires_at', d.expires_at,
                 'created_at', d.created_at
               )
               ORDER BY d.created_at ASC
@@ -92,31 +93,109 @@ export async function reviewOperatorDocument(
   userId: string,
   operatorId: string,
   docId: string,
-  patch: { status: "pending" | "approved" | "rejected"; adminNotes?: string },
+  patch: { status: "pending" | "approved" | "rejected"; adminNotes?: string; expiresAt?: string | null },
 ) {
+  if (patch.status === "rejected" && !patch.adminNotes?.trim()) {
+    throw new BadRequestError("Please enter a rejection reason so the operator knows what to fix and re-upload.");
+  }
+
   return withDbContext({ role: "authenticated", userId }, async (tx) => {
     await assertAdmin(tx, userId);
-    const rows = await tx<{ id: string; status: string }[]>`
+    const rows = await tx<{ id: string; status: string; doc_label: string }[]>`
       UPDATE public.operator_documents
       SET status = ${patch.status},
-          admin_notes = ${patch.adminNotes ?? null},
+          admin_notes = ${patch.status === "approved" ? null : (patch.adminNotes?.trim() ?? null)},
+          expires_at = CASE WHEN ${patch.expiresAt !== undefined} THEN ${patch.expiresAt || null}::date ELSE expires_at END,
           reviewed_by = ${userId}::uuid,
           reviewed_at = now()
       WHERE id = ${docId}::uuid AND operator_id = ${operatorId}::uuid
-      RETURNING id, status
+      RETURNING id, status, doc_label
     `;
     if (!rows[0]) throw new NotFoundError("Document not found");
-    return rows[0];
+
+    // Notify operator owner of document decision
+    const ownerRows = await tx<{ user_id: string }[]>`
+      SELECT user_id FROM public.operator_members
+      WHERE operator_id = ${operatorId}::uuid AND role = 'owner'
+      ORDER BY created_at ASC LIMIT 1
+    `;
+    if (ownerRows[0] && (patch.status === "approved" || patch.status === "rejected")) {
+      const title =
+        patch.status === "approved"
+          ? `Document verified: ${rows[0].doc_label}`
+          : `Document rejected: ${rows[0].doc_label}`;
+      const body =
+        patch.status === "approved"
+          ? `Your document "${rows[0].doc_label}" has been approved by Admin.`
+          : `Your document "${rows[0].doc_label}" was rejected. Reason: ${patch.adminNotes?.trim()}. Please re-upload it in your Operator Dashboard.`;
+      await tx`
+        INSERT INTO public.user_notifications (user_id, kind, title, body, meta)
+        VALUES (
+          ${ownerRows[0].user_id}::uuid, 'operator_kyc', ${title}, ${body},
+          ${JSON.stringify({ docId, status: patch.status, reason: patch.adminNotes?.trim() ?? null })}::text::jsonb
+        )
+      `;
+    }
+
+    return { id: rows[0].id, status: rows[0].status };
   });
 }
 
 export async function setOperatorApproved(userId: string, id: string, approved: boolean) {
   const updated = await withDbContext({ role: "authenticated", userId }, async (tx) => {
     await assertAdmin(tx, userId);
+
+    if (approved) {
+      const docStats = await tx<{ total: number; approved_cnt: number }[]>`
+        SELECT
+          count(*)::int AS total,
+          count(*) FILTER (WHERE status = 'approved')::int AS approved_cnt
+        FROM public.operator_documents
+        WHERE operator_id = ${id}::uuid
+      `;
+      const total = docStats[0]?.total ?? 0;
+      const approvedCnt = docStats[0]?.approved_cnt ?? 0;
+      if (total === 0) {
+        throw new BadRequestError(
+          "Cannot approve operator before they upload verification PDF documents. Click View to inspect documents.",
+        );
+      }
+      if (approvedCnt < total) {
+        throw new BadRequestError(
+          `Cannot approve operator yet: ${approvedCnt}/${total} documents approved. Review and approve every document individually first.`,
+        );
+      }
+    }
+
     const rows = await tx<{ id: string }[]>`
-      UPDATE public.operators SET approved = ${approved} WHERE id = ${id}::uuid RETURNING id
+      UPDATE public.operators
+      SET approved = ${approved},
+          frozen_reason = CASE WHEN ${approved} THEN NULL ELSE coalesce(frozen_reason, 'pending_verification') END
+      WHERE id = ${id}::uuid
+      RETURNING id
     `;
     if (!rows[0]) throw new NotFoundError("Operator not found");
+
+    const ownerRows = await tx<{ user_id: string }[]>`
+      SELECT user_id FROM public.operator_members
+      WHERE operator_id = ${id}::uuid AND role = 'owner'
+      ORDER BY created_at ASC LIMIT 1
+    `;
+    if (ownerRows[0]) {
+      await tx`
+        INSERT INTO public.user_notifications (user_id, kind, title, body, meta)
+        VALUES (
+          ${ownerRows[0].user_id}::uuid,
+          'operator_kyc',
+          ${approved ? "Operator account verified!" : "Operator account hidden / suspended"},
+          ${approved
+            ? "All verification documents have been approved. Your Trip Agent operator account is now live with a verified badge."
+            : "Your operator account has been hidden from public listings. Contact Trip Agent support if needed."},
+          ${JSON.stringify({ approved })}::text::jsonb
+        )
+      `;
+    }
+
     return rows[0];
   });
 

@@ -20,6 +20,8 @@ export type ServiceMode = "enroute_segmented" | "direct_express";
 export interface SearchTripResult {
   id: string;
   operator_name: string;
+  operator_logo_url?: string | null;
+  operator_approved?: boolean;
   origin: string;
   destination: string;
   depart_at: string;
@@ -92,7 +94,7 @@ export interface TripDetailDto {
   status: string;
   live_status: string;
   delay_minutes: number;
-  operators: { name: string; phone: string } | null;
+  operators: { name: string; phone: string; logo_data_url?: string | null; approved?: boolean } | null;
 }
 
 export interface SegmentQuoteDto {
@@ -156,7 +158,8 @@ export async function searchTrips(
         _total_count: number;
       })[]
     >`
-      SELECT s.id, s.operator_name, s.origin, s.destination, s.depart_at, s.eta_at,
+      SELECT s.id, s.operator_name, s.operator_logo_url, s.operator_approved,
+             s.origin, s.destination, s.depart_at, s.eta_at,
              s.price, s.bus_name, s.bus_type, s.seat_layout, s.seat_config, s.amenities,
              s.driver_name, s.conductor_name, s.distance_km, s.is_permanent,
              s.service_mode, s.matched_pickup_seq, s.matched_dropoff_seq,

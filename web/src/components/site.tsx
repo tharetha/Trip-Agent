@@ -23,9 +23,8 @@ const travellerNav: NavItem[] = [
 
 const operatorNav: NavItem[] = [
   { to: "/operator", label: "Dashboard" },
-  { to: "/buses", label: "Buses" },
-  { to: "/my-trips", label: "My Trips" },
-  { to: "/verify", label: "Verify QR" },
+  { to: "/buses", label: "Fleet & Buses" },
+  { to: "/my-trips", label: "Active Routes" },
   { to: "/contact", label: "Contact" },
 ];
 
@@ -45,7 +44,11 @@ export function SiteHeader() {
   const navigate = useNavigate();
 
   const isAdmin = Boolean(user?.roles.includes("admin"));
-  const isOperatorPortal = user?.operatorRole === "owner" || user?.operatorRole === "dispatcher";
+  const isOperatorPortal = user?.operatorRole === "owner";
+  const isCrewRole =
+    user?.operatorRole === "dispatcher" ||
+    user?.operatorRole === "driver" ||
+    user?.operatorRole === "conductor";
 
   const nav: NavItem[] = isAdmin
     ? isOperatorPortal
@@ -53,7 +56,9 @@ export function SiteHeader() {
       : adminNav
     : isOperatorPortal
       ? operatorNav
-      : travellerNav;
+      : isCrewRole
+        ? []
+        : travellerNav;
 
   const homeTo = isAdmin ? "/admin" : isOperatorPortal ? "/operator" : "/";
 
@@ -77,7 +82,12 @@ export function SiteHeader() {
           )}
           {!isAdmin && isOperatorPortal && (
             <span className="ml-2 rounded-full bg-accent/15 px-2 py-0.5 align-middle font-sans text-[10px] font-bold uppercase text-accent">
-              {user?.operatorRole}
+              Owner
+            </span>
+          )}
+          {!isAdmin && isCrewRole && (
+            <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 align-middle font-sans text-[10px] font-bold uppercase text-amber-900">
+              Crew App Only
             </span>
           )}
         </Link>

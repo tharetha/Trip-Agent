@@ -2,8 +2,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
+import { configureAppScope } from "@shared/lib/api-client";
 import "./styles.css";
 import { App } from "./App";
+
+configureAppScope("mobile-crew");
 
 if (
   typeof window !== "undefined" &&

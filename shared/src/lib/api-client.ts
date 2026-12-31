@@ -81,6 +81,18 @@ async function writeNativeRefreshToken(token: string | null): Promise<void> {
   }
 }
 
+export type AppScope = "web" | "mobile-user" | "mobile-crew";
+
+let configuredAppScope: AppScope | null = null;
+
+export function configureAppScope(scope: AppScope): void {
+  configuredAppScope = scope;
+}
+
+export function getAppScope(): AppScope | null {
+  return configuredAppScope;
+}
+
 // Web keeps accessToken in memory and refreshToken in an HttpOnly cookie.
 // Native Capacitor apps keep refreshToken in Capacitor Preferences (not browser localStorage).
 let currentSession: ActiveSession | null = null;
@@ -120,6 +132,9 @@ export async function refreshActiveSession(): Promise<ActiveSession | null> {
         : null;
 
       const headers = new Headers();
+      if (configuredAppScope) {
+        headers.set("X-TripAgent-App", configuredAppScope);
+      }
       if (native) {
         headers.set("X-Client-Platform", "native");
         if (nativeRefresh) headers.set("Content-Type", "application/json");
@@ -170,6 +185,9 @@ export async function apiFetch<T>(
     const headers = new Headers(initHeaders);
     if (rest.body !== undefined && !headers.has("Content-Type")) {
       headers.set("Content-Type", "application/json");
+    }
+    if (configuredAppScope) {
+      headers.set("X-TripAgent-App", configuredAppScope);
     }
     if (native) {
       headers.set("X-Client-Platform", "native");
