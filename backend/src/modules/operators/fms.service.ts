@@ -652,6 +652,7 @@ export async function executeCrewFmsTransition(
             origin_dispatcher_id: string | null;
             destination_dispatcher_id: string | null;
             halfway_handed_over_at: string | null;
+            depart_at: string;
             depart_date_zm: string;
             today_zm: string;
             origin: string;
@@ -665,6 +666,7 @@ export async function executeCrewFmsTransition(
       SELECT
         t.id, t.operator_id, t.vehicle_id, t.driver_user_id, t.conductor_user_id,
         t.origin_dispatcher_id, t.destination_dispatcher_id, t.halfway_handed_over_at,
+        t.depart_at,
         to_char(t.depart_at AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS depart_date_zm,
         to_char(now() AT TIME ZONE 'Africa/Lusaka', 'YYYY-MM-DD') AS today_zm,
         t.origin, t.destination, t.distance_km, t.fms_status, t.start_odometer_km,
@@ -700,7 +702,16 @@ export async function executeCrewFmsTransition(
         if (memberRole !== "owner" && !isAssigned) {
             throw new ForbiddenError("You can only change status for trips assigned to you");
         }
-        if (memberRole !== "owner" && trip.fms_status !== "EN_ROUTE" && trip.depart_date_zm !== trip.today_zm) {
+        const departMs = Date.parse(trip.depart_at);
+        const diffMs = departMs - Date.now();
+        // Allow same calendar day in Lusaka OR within the active 6h pre-departure / 24h post-departure window
+        // (covers early-morning trips e.g. 02:30 checked across midnight or from different viewer timezones).
+        const inActiveWindow =
+            trip.depart_date_zm === trip.today_zm ||
+            trip.fms_status === "AT_DEPARTURE_STATION" ||
+            trip.fms_status === "EN_ROUTE" ||
+            (Number.isFinite(diffMs) && diffMs <= 6 * 3600_000 && diffMs >= -24 * 3600_000);
+        if (memberRole !== "owner" && !inActiveWindow) {
             throw new BadRequestError("You can only change status for today's departures");
         }
 

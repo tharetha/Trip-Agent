@@ -121,6 +121,8 @@ export interface CreatedParcelInvoice {
   qrUrl: string;
   operatorName: string;
   operatorPhone: string;
+  operatorLogoUrl?: string | null;
+  operatorApproved?: boolean;
   status: string;
   paymentStatus: string;
   codAmount: number | null;
@@ -154,7 +156,7 @@ export function parcelRecordToInvoice(p: ParcelRecord): CreatedParcelInvoice {
   return {
     id: p.id,
     trackingCode: p.tracking_code,
-    qrUrl: `/track?parcel=${p.tracking_code}`,
+    qrUrl: `/track-parcel?code=${p.tracking_code}`,
     operatorName: p.operator_name || "Trip Agent Operator",
     operatorPhone: p.operator_phone || "",
     status: p.status,

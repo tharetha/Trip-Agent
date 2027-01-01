@@ -1,11 +1,13 @@
 // UPDATE
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { BrowserQRCodeReader } from "@zxing/browser";
 import {
   AlertTriangle,
   Banknote,
   Bell,
   BusFront,
+  Camera,
   CheckCircle2,
   Eye,
   History,
@@ -24,6 +26,7 @@ import {
   Square,
   TicketPlus,
   User,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AuthPanel } from "@shared/components/AuthPanel";
@@ -999,10 +1002,18 @@ function DispatcherOpsView({ userId }: { userId: string }) {
       )}
 
       {(q.data ?? []).map((t) => {
+        const departMs = Date.parse(t.depart_at);
+        const diffMs = departMs - Date.now();
         const departDateZm = new Date(t.depart_at).toLocaleDateString("en-CA", {
           timeZone: "Africa/Lusaka",
         });
-        const isToday = departDateZm === todayZm || t.fms_status === "EN_ROUTE";
+        // Active on same Lusaka calendar day OR within 6h pre-departure / 24h post-departure
+        // (handles overnight early-morning trips e.g. 02:30 checked across midnight or from different timezones).
+        const isToday =
+          departDateZm === todayZm ||
+          t.fms_status === "AT_DEPARTURE_STATION" ||
+          t.fms_status === "EN_ROUTE" ||
+          (Number.isFinite(diffMs) && diffMs <= 6 * 3600_000 && diffMs >= -24 * 3600_000);
         const isOriginDispatcher = t.origin_dispatcher_id === userId;
         const isDestDispatcher = t.destination_dispatcher_id === userId;
         const handedOver = Boolean(t.halfway_handed_over_at);
@@ -1225,6 +1236,8 @@ function ReceiptTicketList({ receipt }: { receipt: BoothTicketReceipt }) {
             seat: pt.seat_no,
             seatCode: pt.seat_code,
             operator: receipt.operator_name,
+            operatorLogoUrl: receipt.operator_logo_url ?? null,
+            operatorApproved: Boolean(receipt.operator_approved),
             busType: receipt.bus_type,
             busName: receipt.bus_name,
             origin: receipt.origin,
@@ -1783,7 +1796,9 @@ function DispatcherBoothBookingView({ operatorId }: { operatorId: string }) {
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 p-3 text-xs font-bold text-emerald-900">
             <span className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="size-4" /> Ticket {receipt.ticket_code} ready to print!
+              <CheckCircle2 className="size-4" /> Ref {receipt.ticket_code} ·{" "}
+              {receipt.passenger_tickets.length} individual ticket
+              {receipt.passenger_tickets.length === 1 ? "" : "s"} ready!
             </span>
             <button
               type="button"
@@ -2194,19 +2209,155 @@ function CrewProfileView({ onUpdated }: { onUpdated: () => void }) {
   );
 }
 
+function extractParcelCodeFromScan(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/TA-\d{4}-[A-Z0-9]+/i);
+  if (match) return match[0].toUpperCase();
+  try {
+    const u = new URL(trimmed);
+    const param = u.searchParams.get("code") || u.searchParams.get("parcel");
+    if (param) return param.trim().toUpperCase();
+  } catch {
+    // Plain code
+  }
+  return trimmed.toUpperCase();
+}
+
 function CrewParcelLoadCard({ trips }: { trips: DriverTrip[] }) {
   const [code, setCode] = useState("");
   const [tripId, setTripId] = useState("");
   const [busy, setBusy] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [verified, setVerified] = useState<Awaited<ReturnType<typeof parcelsService.getStaffByCode>> | null>(null);
+  const [camError, setCamError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const activeRef = useRef(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
-  async function handleLoad(e: React.FormEvent) {
-    e.preventDefault();
-    if (!code.trim()) return;
+  function stopCamera() {
+    activeRef.current = false;
+    setScanning(false);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  }
+
+  useEffect(() => () => stopCamera(), []);
+
+  async function lookupParcelForVerify(rawText: string) {
+    const parsed = extractParcelCodeFromScan(rawText);
+    if (!parsed) return;
+    setCode(parsed);
+    stopCamera();
+    setLookingUp(true);
+    setVerified(null);
+    try {
+      const detail = await parcelsService.getStaffByCode(parsed);
+      setVerified(detail);
+      if (detail.parcel.trip_id && !tripId) {
+        setTripId(detail.parcel.trip_id);
+      }
+      toast.info(`Loaded parcel ${detail.parcel.tracking_code} — verify details match the sticker before confirming.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `Parcel ${parsed} not found`);
+    } finally {
+      setLookingUp(false);
+    }
+  }
+
+  async function startCamera() {
+    setCamError(null);
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setCamError(
+        "Live camera scanning requires HTTPS on mobile browsers. Tap 'Take / Upload QR Photo' below instead.",
+      );
+      return;
+    }
+    setScanning(true);
+    activeRef.current = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: false,
+      });
+      if (!activeRef.current) {
+        stream.getTracks().forEach((tr) => tr.stop());
+        return;
+      }
+      streamRef.current = stream;
+      const vid = videoRef.current;
+      if (!vid) return;
+      vid.srcObject = stream;
+      await vid.play();
+
+      const BD = (window as unknown as {
+        BarcodeDetector?: new (opts: { formats: string[] }) => {
+          detect: (src: HTMLVideoElement) => Promise<{ rawValue: string }[]>;
+        };
+      }).BarcodeDetector;
+      if (BD) {
+        const detector = new BD({ formats: ["qr_code"] });
+        const tick = async () => {
+          if (!activeRef.current || !vid) return;
+          try {
+            const found = await detector.detect(vid);
+            if (found[0]?.rawValue) {
+              void lookupParcelForVerify(found[0].rawValue);
+              return;
+            }
+          } catch {}
+          if (activeRef.current) requestAnimationFrame(() => void tick());
+        };
+        requestAnimationFrame(() => void tick());
+      } else {
+        const reader = new BrowserQRCodeReader();
+        void reader.decodeFromVideoElement(vid, (res) => {
+          if (activeRef.current && res?.getText()) {
+            void lookupParcelForVerify(res.getText());
+          }
+        });
+      }
+    } catch (err) {
+      stopCamera();
+      setCamError(err instanceof Error ? err.message : "Could not access camera.");
+    }
+  }
+
+  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    try {
+      const reader = new BrowserQRCodeReader();
+      const res = await reader.decodeFromImageUrl(url);
+      if (res?.getText()) {
+        void lookupParcelForVerify(res.getText());
+      } else {
+        toast.error("No QR code detected in that photo. Try a closer, clearer shot.");
+      }
+    } catch {
+      toast.error("Could not read a QR code from that photo.");
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function confirmLoad() {
+    const targetCode = verified?.parcel.tracking_code || code.trim();
+    if (!targetCode) return;
     setBusy(true);
     try {
-      const res = await parcelsService.scanLoad(code.trim(), tripId || undefined);
-      toast.success(`Parcel ${res.trackingCode} marked loaded on bus!`);
+      const res = await parcelsService.scanLoad(targetCode, tripId || undefined);
+      toast.success(`Parcel ${res.trackingCode} verified & marked loaded on bus!`);
       setCode("");
+      setVerified(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not load parcel");
     } finally {
@@ -2215,14 +2366,78 @@ function CrewParcelLoadCard({ trips }: { trips: DriverTrip[] }) {
   }
 
   return (
-    <form onSubmit={handleLoad} className="space-y-2 rounded-xl border bg-card p-3.5 text-xs">
-      <p className="flex items-center gap-1.5 font-bold text-primary">
-        <Package className="size-4" /> Scan / Load Parcel onto Bus
-      </p>
+    <div className="space-y-3 rounded-xl border bg-card p-3.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 font-bold text-primary">
+          <Package className="size-4" /> Scan &amp; Verify Parcel for Loading
+        </p>
+        <button
+          type="button"
+          onClick={() => (scanning ? stopCamera() : void startCamera())}
+          className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-[11px] font-bold text-primary-foreground"
+        >
+          {scanning ? (
+            <>
+              <X className="size-3.5" /> Stop Camera
+            </>
+          ) : (
+            <>
+              <ScanLine className="size-3.5" /> Scan Parcel QR
+            </>
+          )}
+        </button>
+      </div>
+
       <p className="text-[11px] text-muted-foreground">
-        Enter or scan the parcel code (TA-YYYY-NNNNNN) when placing it in the luggage bay.
+        Scan the parcel sticker QR (or enter <strong>TA-YYYY-NNNNNN</strong>) to inspect its
+        route, contents, and receiver before marking it loaded on this bus.
       </p>
-      <div className="flex gap-2">
+
+      {scanning && (
+        <div className="relative overflow-hidden rounded-xl border bg-black">
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            className="h-52 w-full object-cover"
+          />
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="size-36 rounded-2xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(0,0,0,0.35)]" />
+          </div>
+        </div>
+      )}
+
+      {camError && (
+        <p className="rounded-lg border border-amber-500/40 bg-amber-50 p-2 text-[11px] text-amber-950">
+          {camError}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handlePhotoUpload}
+          className="hidden"
+        />
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          className="inline-flex items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-[11px] font-semibold"
+        >
+          <Camera className="size-3.5" /> Take / Upload QR Photo
+        </button>
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void lookupParcelForVerify(code);
+        }}
+        className="flex gap-2"
+      >
         <input
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
@@ -2230,27 +2445,95 @@ function CrewParcelLoadCard({ trips }: { trips: DriverTrip[] }) {
           className="input flex-1 font-mono uppercase"
         />
         <button
-          disabled={busy || !code.trim()}
-          className="rounded-xl bg-primary px-3 py-2 font-bold text-primary-foreground disabled:opacity-50"
+          type="submit"
+          disabled={lookingUp || !code.trim()}
+          className="rounded-xl border border-primary/40 px-3 py-2 font-bold text-primary disabled:opacity-50"
         >
-          {busy ? "…" : "Load"}
+          {lookingUp ? "…" : "Verify"}
         </button>
-      </div>
-      {trips.length > 0 && (
-        <select
-          value={tripId}
-          onChange={(e) => setTripId(e.target.value)}
-          className="input text-[11px]"
-        >
-          <option value="">Keep booked trip binding</option>
-          {trips.map((tr) => (
-            <option key={tr.id} value={tr.id}>
-              Bind to: {tr.origin} → {tr.destination} ({tr.bus_name || tr.bus_type})
-            </option>
-          ))}
-        </select>
+      </form>
+
+      {verified && (
+        <div className="space-y-2.5 rounded-xl border-2 border-primary/40 bg-primary/5 p-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <p className="font-mono text-sm font-bold text-primary">
+                {verified.parcel.tracking_code}
+              </p>
+              <p className="font-bold">
+                {verified.parcel.origin_terminal} → {verified.parcel.destination_terminal}
+              </p>
+            </div>
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-bold uppercase">
+              {verified.parcel.status.replace(/_/g, " ")}
+            </span>
+          </div>
+
+          <dl className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <div>
+              <dt className="text-muted-foreground">Sender</dt>
+              <dd className="font-semibold">{verified.parcel.sender_name}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Receiver</dt>
+              <dd className="font-semibold">{verified.parcel.receiver_name}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Weight</dt>
+              <dd className="font-semibold">{verified.parcel.weight_kg} kg</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Assigned Bus</dt>
+              <dd className="font-semibold">
+                {verified.parcel.bus_name || verified.parcel.bus_type || "Unassigned"}
+              </dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-muted-foreground">Contents / Description</dt>
+              <dd className="font-semibold">
+                {verified.parcel.description?.trim() || "General parcel / cargo"}
+              </dd>
+            </div>
+          </dl>
+
+          {trips.length > 0 && (
+            <select
+              value={tripId}
+              onChange={(e) => setTripId(e.target.value)}
+              className="input bg-white text-[11px]"
+            >
+              <option value="">Keep booked trip binding</option>
+              {trips.map((tr) => (
+                <option key={tr.id} value={tr.id}>
+                  Bind to: {tr.origin} → {tr.destination} ({tr.bus_name || tr.bus_type})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void confirmLoad()}
+              className="flex-1 rounded-xl bg-primary py-2 font-bold text-primary-foreground disabled:opacity-50"
+            >
+              {busy ? "Marking loaded…" : "Confirm & Mark Loaded"}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setVerified(null);
+                setCode("");
+              }}
+              className="rounded-xl border bg-white px-3 py-2 font-semibold"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
-    </form>
+    </div>
   );
 }
 

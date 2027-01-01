@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   BusFront,
   Download,
   FileSpreadsheet,
@@ -106,10 +107,11 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
   const [plate, setPlate] = useState("");
   const [makeModel, setMakeModel] = useState("");
   const [year, setYear] = useState("");
-  const [seats, setSeats] = useState(48);
+  const [seats, setSeats] = useState("");
   const [layoutCode, setLayoutCode] = useState<"2x2" | "2x1" | "3x2" | "1x1">("2x2");
-  const [odoKm, setOdoKm] = useState(0);
-  const [svcInterval, setSvcInterval] = useState(10000);
+  const [odoKm, setOdoKm] = useState("");
+  const [engineHours, setEngineHours] = useState("");
+  const [svcInterval, setSvcInterval] = useState("");
   const [insIssued, setInsIssued] = useState("");
   const [insExp, setInsExp] = useState("");
   const [roadTaxIssued, setRoadTaxIssued] = useState("");
@@ -118,15 +120,25 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
   const [fitExp, setFitExp] = useState("");
   const [notes, setNotes] = useState("");
 
+  function formatComplianceDate(raw: string | null | undefined): string {
+    if (!raw) return "";
+    const match = String(raw).match(/^(\d{4}-\d{2}-\d{2})/);
+    if (match) return match[1]!;
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    return d.toISOString().slice(0, 10);
+  }
+
   function resetBusForm() {
     setEditingVehicleId(null);
     setPlate("");
     setMakeModel("");
     setYear("");
-    setSeats(48);
+    setSeats("");
     setLayoutCode("2x2");
-    setOdoKm(0);
-    setSvcInterval(10000);
+    setOdoKm("");
+    setEngineHours("");
+    setSvcInterval("");
     setInsIssued("");
     setInsExp("");
     setRoadTaxIssued("");
@@ -141,7 +153,7 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
     setPlate(v.registration_no);
     setMakeModel(v.make_model || v.bus_type);
     setYear(v.year_of_manufacture ? String(v.year_of_manufacture) : "");
-    setSeats(v.seats_total);
+    setSeats(String(v.seats_total));
     setLayoutCode(
       (["2x2", "2x1", "3x2", "1x1"].includes(v.seat_layout) ? v.seat_layout : "2x2") as
         | "2x2"
@@ -149,38 +161,42 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
         | "3x2"
         | "1x1",
     );
-    setOdoKm(v.current_odometer_km);
-    setSvcInterval(v.service_interval_km);
-    setInsIssued(v.insurance_issued_at ?? "");
-    setInsExp(v.insurance_expires_at ?? "");
-    setRoadTaxIssued(v.road_tax_issued_at ?? "");
-    setRoadTaxExp(v.road_tax_expires_at ?? "");
-    setFitIssued(v.fitness_issued_at ?? "");
-    setFitExp(v.fitness_expires_at ?? "");
+    setOdoKm(String(v.current_odometer_km));
+    setEngineHours(String(v.engine_hours ?? 0));
+    setSvcInterval(String(v.service_interval_km));
+    setInsIssued(formatComplianceDate(v.insurance_issued_at));
+    setInsExp(formatComplianceDate(v.insurance_expires_at));
+    setRoadTaxIssued(formatComplianceDate(v.road_tax_issued_at));
+    setRoadTaxExp(formatComplianceDate(v.road_tax_expires_at));
+    setFitIssued(formatComplianceDate(v.fitness_issued_at));
+    setFitExp(formatComplianceDate(v.fitness_expires_at));
     setNotes(v.notes ?? "");
     setSubTab("onboard");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function docExpiryBadge(label: string, dateStr: string | null | undefined) {
+  function docExpiryBadge(label: string, rawDate: string | null | undefined) {
+    const dateStr = formatComplianceDate(rawDate);
     if (!dateStr) return null;
     const daysLeft = Math.ceil((new Date(`${dateStr}T00:00:00Z`).getTime() - Date.now()) / 86400_000);
     if (daysLeft < 0) {
       return (
-        <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-bold text-destructive">
-          {label} EXPIRED ({dateStr})
+        <span className="inline-flex items-center gap-1 rounded-full bg-destructive/15 px-2.5 py-0.5 text-[10px] font-bold text-destructive">
+          <AlertTriangle className="size-3 shrink-0" />
+          {label}: {dateStr} (EXPIRED)
         </span>
       );
     }
     if (daysLeft <= 30) {
       return (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-          {label} expires in {daysLeft}d ({dateStr})
+        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+          <AlertTriangle className="size-3 shrink-0 text-amber-700" />
+          {label}: {dateStr} ({daysLeft}d left)
         </span>
       );
     }
     return (
-      <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+      <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[10px] text-muted-foreground">
         {label}: {dateStr}
       </span>
     );
@@ -406,11 +422,12 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
           </p>
           <div className="flex flex-wrap gap-2">
             {complianceQ.data!.expiringVehicles.map((ev) => (
-              <span key={ev.id} className="rounded-full border border-amber-600/30 bg-white px-2.5 py-1 font-medium">
+              <span key={ev.id} className="inline-flex items-center gap-1 rounded-full border border-amber-600/30 bg-white px-2.5 py-1 font-medium">
+                <AlertTriangle className="size-3 shrink-0 text-amber-700" />
                 <strong>{ev.registration_no}</strong>
-                {ev.insurance_expires_at ? ` · Ins: ${ev.insurance_expires_at}` : ""}
-                {ev.road_tax_expires_at ? ` · Tax: ${ev.road_tax_expires_at}` : ""}
-                {ev.fitness_expires_at ? ` · Fit: ${ev.fitness_expires_at}` : ""}
+                {ev.insurance_expires_at ? ` · Ins: ${formatComplianceDate(ev.insurance_expires_at)}` : ""}
+                {ev.road_tax_expires_at ? ` · Tax: ${formatComplianceDate(ev.road_tax_expires_at)}` : ""}
+                {ev.fitness_expires_at ? ` · Fit: ${formatComplianceDate(ev.fitness_expires_at)}` : ""}
               </span>
             ))}
           </div>
@@ -621,12 +638,13 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                 await operatorService.saveFmsVehicle({
                   plateNumber: plate,
                   makeModel,
-                  yearOfManufacture: year ? Number(year) : null,
-                  seatCapacity: seats,
+                  yearOfManufacture: year.trim() ? Number(year) : null,
+                  seatCapacity: Number(seats),
                   seatLayoutCode: layoutCode,
                   busType: makeModel,
-                  initialOdometerKm: odoKm,
-                  serviceIntervalKm: svcInterval,
+                  initialOdometerKm: odoKm.trim() ? Number(odoKm) : 0,
+                  initialEngineHours: engineHours.trim() ? Number(engineHours) : 0,
+                  serviceIntervalKm: svcInterval.trim() ? Number(svcInterval) : 10000,
                   insuranceIssuedAt: insIssued || null,
                   insuranceExpiresAt: insExp || null,
                   roadTaxIssuedAt: roadTaxIssued || null,
@@ -663,36 +681,61 @@ function OperatorFleetView({ onTogglePublic }: { onTogglePublic: () => void }) {
                 </button>
               )}
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <input value={plate} onChange={(e) => setPlate(e.target.value)} required placeholder="Number plate (e.g. ABB7833)" className="input" />
-              <input value={makeModel} onChange={(e) => setMakeModel(e.target.value)} required placeholder="Make & model (e.g. Yutong ZK6122)" className="input" />
-              <input type="number" value={year} onChange={(e) => setYear(e.target.value)} placeholder="Year (e.g. 2022)" className="input" />
-              <input type="number" min={1} max={100} value={seats} onChange={(e) => setSeats(Number(e.target.value))} required placeholder="Seat capacity" className="input" />
-              <select value={layoutCode} onChange={(e) => setLayoutCode(e.target.value as "2x2" | "2x1" | "3x2" | "1x1")} className="input">
-                <option value="2x2">Layout 2x2</option>
-                <option value="2x1">Layout 2x1 (Luxury)</option>
-                <option value="3x2">Layout 3x2</option>
-                <option value="1x1">Layout 1x1</option>
-              </select>
-              <input type="number" min={0} value={odoKm} onChange={(e) => setOdoKm(Number(e.target.value))} placeholder="Current odometer (km)" className="input" />
-              <input type="number" min={500} value={svcInterval} onChange={(e) => setSvcInterval(Number(e.target.value))} placeholder="Service interval (km)" className="input sm:col-span-2" />
+            <div className="grid gap-2.5 sm:grid-cols-2">
               <label className="text-xs font-semibold">
-                Insurance issue date <input type="date" value={insIssued} onChange={(e) => setInsIssued(e.target.value)} className="input mt-1" />
+                Number plate
+                <input value={plate} onChange={(e) => setPlate(e.target.value)} required placeholder="e.g. ABB7833" className="input mt-1 font-normal" />
               </label>
               <label className="text-xs font-semibold">
-                Insurance expiry date <input type="date" value={insExp} onChange={(e) => setInsExp(e.target.value)} className="input mt-1" />
+                Make &amp; model
+                <input value={makeModel} onChange={(e) => setMakeModel(e.target.value)} required placeholder="e.g. Yutong ZK6122" className="input mt-1 font-normal" />
               </label>
               <label className="text-xs font-semibold">
-                Road tax issue date <input type="date" value={roadTaxIssued} onChange={(e) => setRoadTaxIssued(e.target.value)} className="input mt-1" />
+                Year of manufacture
+                <input type="number" value={year} onChange={(e) => setYear(e.target.value)} placeholder="e.g. 2022" className="input mt-1 font-normal" />
               </label>
               <label className="text-xs font-semibold">
-                Road tax expiry date <input type="date" value={roadTaxExp} onChange={(e) => setRoadTaxExp(e.target.value)} className="input mt-1" />
+                Seat capacity
+                <input type="number" min={1} max={100} value={seats} onChange={(e) => setSeats(e.target.value)} required placeholder="e.g. 48 seats" className="input mt-1 font-normal" />
               </label>
               <label className="text-xs font-semibold">
-                Fitness issue date <input type="date" value={fitIssued} onChange={(e) => setFitIssued(e.target.value)} className="input mt-1" />
+                Seat layout
+                <select value={layoutCode} onChange={(e) => setLayoutCode(e.target.value as "2x2" | "2x1" | "3x2" | "1x1")} className="input mt-1 font-normal">
+                  <option value="2x2">Layout 2x2</option>
+                  <option value="2x1">Layout 2x1 (Luxury)</option>
+                  <option value="3x2">Layout 3x2</option>
+                  <option value="1x1">Layout 1x1</option>
+                </select>
               </label>
               <label className="text-xs font-semibold">
-                Fitness expiry date <input type="date" value={fitExp} onChange={(e) => setFitExp(e.target.value)} className="input mt-1" />
+                Initial odometer (km)
+                <input type="number" min={0} value={odoKm} onChange={(e) => setOdoKm(e.target.value)} placeholder="e.g. 0 km (or current reading)" className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Initial engine hours
+                <input type="number" min={0} value={engineHours} onChange={(e) => setEngineHours(e.target.value)} placeholder="e.g. 0 hrs (or current reading)" className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Service interval (km)
+                <input type="number" min={500} value={svcInterval} onChange={(e) => setSvcInterval(e.target.value)} placeholder="e.g. 10000 km between services" className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Insurance issue date <input type="date" value={insIssued} onChange={(e) => setInsIssued(e.target.value)} className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Insurance expiry date <input type="date" value={insExp} onChange={(e) => setInsExp(e.target.value)} className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Road tax issue date <input type="date" value={roadTaxIssued} onChange={(e) => setRoadTaxIssued(e.target.value)} className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Road tax expiry date <input type="date" value={roadTaxExp} onChange={(e) => setRoadTaxExp(e.target.value)} className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Fitness issue date <input type="date" value={fitIssued} onChange={(e) => setFitIssued(e.target.value)} className="input mt-1 font-normal" />
+              </label>
+              <label className="text-xs font-semibold">
+                Fitness expiry date <input type="date" value={fitExp} onChange={(e) => setFitExp(e.target.value)} className="input mt-1 font-normal" />
               </label>
             </div>
             <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Fleet notes / VIN / color" className="input" />

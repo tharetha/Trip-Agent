@@ -472,6 +472,8 @@ export interface BoothTicketReceipt {
   ticket_code: string;
   operator_name: string;
   operator_phone: string;
+  operator_logo_url?: string | null;
+  operator_approved?: boolean;
   origin: string;
   destination: string;
   depart_at: string;

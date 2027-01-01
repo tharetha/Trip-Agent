@@ -2610,6 +2610,8 @@ async function fetchSealedBookingReceiptTx(
     ticket_code: string;
     operator_name: string;
     operator_phone: string;
+    operator_logo_url: string | null;
+    operator_approved: boolean;
     origin: string;
     destination: string;
     depart_at: string;
@@ -2631,6 +2633,8 @@ async function fetchSealedBookingReceiptTx(
       b.ticket_code,
       o.name AS operator_name,
       o.phone AS operator_phone,
+      o.logo_data_url AS operator_logo_url,
+      o.approved AS operator_approved,
       t.origin,
       t.destination,
       t.depart_at,
@@ -3303,6 +3307,8 @@ export async function upsertFmsVehiclePortal(
           seats_total = EXCLUDED.seats_total,
           seat_layout = EXCLUDED.seat_layout,
           seat_config = EXCLUDED.seat_config,
+          current_odometer_km = GREATEST(public.vehicles.current_odometer_km, EXCLUDED.current_odometer_km),
+          engine_hours = GREATEST(public.vehicles.engine_hours, EXCLUDED.engine_hours),
           service_interval_km = EXCLUDED.service_interval_km,
           current_terminal_code = EXCLUDED.current_terminal_code,
           insurance_issued_at = EXCLUDED.insurance_issued_at,

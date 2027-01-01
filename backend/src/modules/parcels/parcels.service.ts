@@ -100,11 +100,16 @@ async function notifyParcelEvent(params: {
       let emailStatus: "sent" | "queued" | "failed" = "queued";
       if (isBrevoConfigured()) {
         try {
+          const publicWeb =
+            (process.env["PUBLIC_WEB_URL"]?.trim().replace(/\/+$/, "")) || "";
+          const trackLink = publicWeb
+            ? `${publicWeb}/track-parcel?code=${encodeURIComponent(params.trackingCode)}`
+            : `/track-parcel?code=${encodeURIComponent(params.trackingCode)}`;
           await sendBrevoEmail({
             toEmail: params.receiverEmail,
             subject: params.subject,
-            textContent: `${params.message}\n\nTrack your parcel at: /track`,
-            htmlContent: `<p>${params.message}</p><p><a href="/track">Track on Trip Agent</a></p>`,
+            textContent: `${params.message}\n\nTrack your parcel at: ${trackLink}`,
+            htmlContent: `<p>${params.message}</p><p><a href="${trackLink}">Track parcel ${params.trackingCode} on Trip Agent</a></p>`,
           });
           emailStatus = "sent";
         } catch {
