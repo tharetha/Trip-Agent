@@ -41,6 +41,7 @@ import { ProfilePanel } from "@shared/components/ProfilePanel";
 import { QrScannerPanel } from "@shared/components/QrScannerPanel";
 import { SeatMap } from "@shared/components/SeatMap";
 import { useSession } from "@shared/hooks/use-session";
+import { decodeQrFromImageFile } from "@shared/lib/qr-image-decode";
 import { day, kwacha, liveLabel, paymentLabel, seatTierForSeatNo, time, CITIES } from "@shared/lib/bus";
 import {
   captureSingleTapLocation,
@@ -2333,19 +2334,18 @@ function CrewParcelLoadCard({ trips }: { trips: DriverTrip[] }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    const url = URL.createObjectURL(file);
+    setLookingUp(true);
     try {
-      const reader = new BrowserQRCodeReader();
-      const res = await reader.decodeFromImageUrl(url);
-      if (res?.getText()) {
-        void lookupParcelForVerify(res.getText());
+      const text = await decodeQrFromImageFile(file);
+      if (text) {
+        void lookupParcelForVerify(text);
       } else {
-        toast.error("No QR code detected in that photo. Try a closer, clearer shot.");
+        toast.error("No QR code detected in that photo. Fill the frame with the QR sticker and avoid glare.");
       }
     } catch {
       toast.error("Could not read a QR code from that photo.");
     } finally {
-      URL.revokeObjectURL(url);
+      setLookingUp(false);
     }
   }
 

@@ -20,6 +20,7 @@ import { z } from "zod";
 import { day, paymentLabel, time } from "../lib/bus";
 import { qrToken } from "../lib/customer-trips";
 import { getOfflineManifest, getOfflineOutbox } from "../lib/offline-store";
+import { decodeQrFromImageFile } from "../lib/qr-image-decode";
 import { verifyService } from "../services/verify.service";
 
 const resultSchema = z.object({
@@ -100,6 +101,7 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
 
   const q = useQuery({
     queryKey: ["boarding-trips"],
+    refetchInterval: 10_000,
     queryFn: () => verifyService.getAssignedTrips(),
   });
 
@@ -111,16 +113,22 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
         timeZone: "Africa/Lusaka",
       })
     : "";
+  const selectedDiffMs = selectedTripObj ? Date.parse(selectedTripObj.depart_at) - Date.now() : NaN;
+  const isDispatcherOpenedBoarding = Boolean(
+    selectedTripObj &&
+      (selectedTripObj.fms_status === "AT_DEPARTURE_STATION" ||
+        selectedTripObj.fms_status === "EN_ROUTE" ||
+        selectedTripObj.live_status === "boarding" ||
+        selectedTripObj.live_status === "departed"),
+  );
   const isSelectedTripToday =
     Boolean(selectedTripObj) &&
-    (selectedDepartDateZm === todayZm || selectedTripObj?.fms_status === "EN_ROUTE");
-  const isSelectedTripBoardingReady =
-    Boolean(selectedTripObj) &&
-    isSelectedTripToday &&
-    (selectedTripObj?.fms_status === "AT_DEPARTURE_STATION" ||
-      selectedTripObj?.fms_status === "EN_ROUTE" ||
-      selectedTripObj?.live_status === "boarding" ||
-      selectedTripObj?.live_status === "departed");
+    (selectedDepartDateZm === todayZm ||
+      isDispatcherOpenedBoarding ||
+      (Number.isFinite(selectedDiffMs) &&
+        selectedDiffMs <= 6 * 3600_000 &&
+        selectedDiffMs >= -24 * 3600_000));
+  const isSelectedTripBoardingReady = isSelectedTripToday && isDispatcherOpenedBoarding;
   const qrGateLocked = Boolean(trip && selectedTripObj && !isSelectedTripBoardingReady);
 
   const liveManifestQ = useQuery({
@@ -276,38 +284,22 @@ export function QrScannerPanel({ defaultTripId = "" }: { defaultTripId?: string 
   async function scanFromImageFile(file: File | undefined) {
     if (!file || !trip) return;
     setError("");
+    setBusy(true);
     try {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      try {
-        const winAny = window as unknown as {
-          BarcodeDetector?: new (opts: { formats: string[] }) => {
-            detect: (src: ImageBitmapSource) => Promise<{ rawValue: string }[]>;
-          };
-        };
-        if (winAny.BarcodeDetector) {
-          const detected = await new winAny.BarcodeDetector({ formats: ["qr_code"] }).detect(img);
-          if (detected[0]?.rawValue) {
-            URL.revokeObjectURL(url);
-            setRaw(detected[0].rawValue);
-            void verify(detected[0].rawValue);
-            return;
-          }
-        }
-        const { BrowserQRCodeReader } = await import("@zxing/browser");
-        const res = await new BrowserQRCodeReader().decodeFromImageUrl(url);
-        URL.revokeObjectURL(url);
-        const text = res.getText();
-        setRaw(text);
-        void verify(text);
-      } catch {
-        URL.revokeObjectURL(url);
-        setError("No valid QR code found in that photo. Move closer and retake with good lighting.");
+      const decoded = await decodeQrFromImageFile(file);
+      if (!decoded) {
+        setError(
+          "No readable QR code found in that photo. Try filling most of the frame with the QR code, avoid glare, and retake.",
+        );
+        return;
       }
+      setRaw(decoded);
+      setBusy(false);
+      void verify(decoded);
     } catch {
-      setError("Could not read selected image file.");
+      setError("Could not read selected image file. Please try another photo.");
+    } finally {
+      setBusy(false);
     }
   }
 
